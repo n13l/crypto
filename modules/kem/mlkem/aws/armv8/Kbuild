@@ -1,0 +1,17 @@
+# ML-KEM from aws-lc's mlkem-native with its armv8 arithmetic backend:
+# NEON, which every ARMv8-A core has.
+# Keccak is s2n-bignum's, under the name mlkem_keccak_f1600.
+MLKEM_SRC := $(srctree)/vendor/aws-lc/crypto/fipsmodule/ml_kem
+MLKEM_DIR := $(srctree)/$(CRYPTO_DIR)/modules/kem/mlkem/aws
+S2N_INC   := $(srctree)/vendor/aws-lc/third_party/s2n-bignum/s2n-bignum-imported/include
+
+MLKEM_ASM := intt.o ntt.o poly_mulcache_compute_asm.o poly_reduce_asm.o \
+	poly_tobytes_asm.o poly_tomont_asm.o rej_uniform_asm.o \
+	polyvec_basemul_acc_montgomery_cached_asm_k2.o \
+	polyvec_basemul_acc_montgomery_cached_asm_k3.o \
+	polyvec_basemul_acc_montgomery_cached_asm_k4.o
+
+obj-$(CONFIG_CRYPTO_KEM_MLKEM_AWS_ARMV8) += mlkem.o keccak.o $(MLKEM_ASM)
+
+CFLAGS_mlkem.o := -I$(MLKEM_DIR) -I$(MLKEM_SRC)
+asflags-y += -I$(srctree)/vendor/aws-lc/include -I$(S2N_INC) -DS2N_BN_HIDE_SYMBOLS

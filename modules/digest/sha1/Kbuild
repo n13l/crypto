@@ -1,0 +1,13 @@
+ifdef CONFIG_CC_OPTIMIZE_FOR_SIZE
+obj-$(CONFIG_CRYPTO_SHA1_GENERIC) += sha1.o
+endif
+# named for the digest: Kbuild records loadable modules by base name alone, so of
+# two called module.o only one is ever linked
+obj-$(CONFIG_CRYPTO_SHA1_DYN_GENERIC) += sha1-generic.o
+sha1-generic-objs := module.o
+
+# The other backends: listed one level at a time, see ../Kbuild for why.
+obj-$(CONFIG_CRYPTO_SHA1_NULL) += null/
+obj-$(CONFIG_CRYPTO_SHA1_DYN_NULL) += null/
+obj-y += aws/
+obj-y += ossl/

@@ -1,0 +1,104 @@
+#
+# What an operation may skip: the checks a decrypt makes and the cleansing of
+# secrets afterwards. Sourced through Kconfig.crypto.
+#
+
+config CRYPTO_VERIFIED_DECRYPT_AEAD
+	bool "Verify the authentication tag when decrypting"
+	default y
+	help
+	  Check that what came out of an AEAD open is what the sender put in,
+	  and refuse the record when it is not.
+
+	  Opening a record is two jobs, and saying n — run the keystream,
+	  compute no authenticator — drops the second: about 1.9x on
+	  AES-128-GCM on the machine this was written on, 2.8x on an Apple
+	  M-series core where the GHASH half is the slower one, and 6-7x on
+	  AES-CCM, whose CBC-MAC is serial and is most of the open.
+	  ChaCha20-Poly1305 gains about a third, because the fused assembly
+	  has no entry point that skips the tag and declining to verify
+	  declines the fused backend with it.
+
+	  No perf profile says n. A rate without the authenticator compares
+	  with nothing a library's speed command measures — un's
+	  un-perf-tls.sh prints its rows beside this package's own cipher
+	  benchmark, the vendored OpenSSL's `openssl speed` and AWS-LC's
+	  `bssl speed`, and all of those open with the tag — so the saving
+	  is for attributing a measurement to one half of the open, never a
+	  profile's default.
+
+	  This is the AEAD half only. The CBC HMAC suites are not opened by an
+	  AEAD backend at all — the record layer composes and checks that MAC
+	  itself — and they have their own symbol,
+	  CONFIG_CRYPTO_VERIFIED_DECRYPT_MAC.
+
+	  What n costs is the guarantee: every decrypt reports success, so a
+	  forgery, a rewritten header and a corrupted capture all become
+	  plaintext indistinguishable from a good record, and the counter that
+	  reported a failed tag stops counting. A decoder reading already
+	  captured traffic is the case where that trade can be made at all —
+	  but it is still the decoder's own answer about whether a record was
+	  genuine that is being given up.
+
+	  If unsure, say Y.
+
+config CRYPTO_VERIFIED_DECRYPT_MAC
+	bool "Verify the MAC when decrypting"
+	default y
+	help
+	  The same decision as CONFIG_CRYPTO_VERIFIED_DECRYPT_AEAD, for the
+	  ciphers that are not AEAD: the TLS 1.0-1.2 CBC suites, where the
+	  authenticator is an HMAC that whoever composes the record checks
+	  itself rather than something a cipher backend returns. This package
+	  supplies the pieces; the symbol is read by the record layer that
+	  puts them together (net/tls/hs in un). Say n and that layer decrypts
+	  the record, strips the padding and the MAC, and delivers the
+	  plaintext without computing the HMAC over it.
+
+	  The HMAC is most of the work in a CBC open — SHA-1 or SHA-256 over
+	  the whole record next to an AES-CBC pass over the same bytes — so n
+	  measures about 3-4x on the AES-CBC HMAC suites on the machine this
+	  was written on and 5-7x on an Apple M-series core (SHA-256 to
+	  SHA-384), the largest single saving of any of these knobs. As with
+	  the AEAD symbol, no perf profile says n. It applies to both
+	  compositions:
+	  MAC-then-encrypt, and encrypt-then-MAC (RFC 7366), where the MAC is
+	  over the ciphertext and is otherwise checked before decrypting.
+
+	  What n costs is the same guarantee the AEAD symbol gives up, with
+	  one difference in degree. A CBC record still has to decrypt to
+	  well-formed padding of a plausible length, so a random forgery is
+	  usually still refused — but it is refused by a structural check, not
+	  by an authenticator, and anything that survives that check is
+	  delivered as genuine plaintext. Under encrypt-then-MAC the trailing
+	  MAC bytes are only sliced off, never checked, and a rewritten record
+	  header no longer changes the answer at all.
+
+	  The two symbols are independent so a measurement can attribute the
+	  cost to one composition or the other, but a build that turns off
+	  only one is verifying half its traffic. Nothing terminating a live
+	  connection should carry either off.
+
+	  If unsure, say Y.
+
+config CRYPTO_CLEANSE
+	bool "Cleanse sensitive data after use"
+	default y
+	help
+	  Zero key schedules, private scalars, shared secrets and the other
+	  intermediate values an operation leaves in its own memory, before
+	  that memory is released.
+
+	  Say n and those bytes stay on the stack until something overwrites
+	  them, where a memory disclosure bug, a core dump or swap can expose
+	  them. What n buys is the cost of the stores, which is felt on short
+	  messages, where a key schedule is wiped for every few bytes
+	  processed, and hardly at all on long ones. The performance profiles
+	  (configs/perf*.config) say n.
+
+	  No answer changes with this option. Plaintext that failed
+	  authentication is still cleared, a cipher without a key still
+	  clears the buffer it was given, and setting a new key still clears
+	  the old one.
+
+	  If unsure, say Y.

@@ -1,0 +1,5 @@
+# The ML-KEM hybrid groups: ML-KEM from <crypto/mlkem.h>, which is in the base
+# library also when this is a loadable module, and the curve from the registry.
+obj-$(CONFIG_CRYPTO_GROUP_HYBRID_MLKEM)     += module.o
+obj-$(CONFIG_CRYPTO_GROUP_DYN_HYBRID_MLKEM) += crypto-group-hybrid-mlkem.o
+crypto-group-hybrid-mlkem-objs := module.o

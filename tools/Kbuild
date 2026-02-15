@@ -1,0 +1,33 @@
+# crypto command-line tools.
+#
+# Correctness tools (one per primitive): each links the crypto algorithm
+# archive and checks its NIST/RFC known-answer vectors against whichever
+# backend the build selected, printing "<name>: ok/FAIL" and exiting non-zero
+# on failure. CRYPTO_DIR names the package sources and CRYPTO_MODULES the
+# module build dir, so the paths work both standalone (./modules) and hosted
+# under a parent project.
+testprogs-y := digest hmac prf hkdf
+# cipher and group call their algorithms directly, so they need them in the
+# archive; in a CONFIG_MODULES build they are loadable objects instead.
+ifndef CONFIG_MODULES
+testprogs-y += cipher group
+endif
+TEST_CFLAGS = -I$(srctree)/$(CRYPTO_DIR)/modules/digest/sha3-ossl
+LIBS_digest = $(CRYPTO_MODULES)/built-in.o
+LIBS_cipher = $(CRYPTO_MODULES)/built-in.o
+LIBS_hmac   = $(CRYPTO_MODULES)/built-in.o
+LIBS_prf    = $(CRYPTO_MODULES)/built-in.o
+LIBS_hkdf   = $(CRYPTO_MODULES)/built-in.o
+LIBS_group  = $(CRYPTO_MODULES)/built-in.o
+
+# Without libc the compiler's own runtime is still needed: 32-bit targets call
+# into libgcc for division, 64-bit shifts and register save/restore.
+ifndef CONFIG_CC_CLIB
+LIBGCC := $(shell $(CC) $(KBUILD_CFLAGS) -print-libgcc-file-name)
+$(foreach p,$(testprogs-y),$(eval LIBS_$(p) += $(LIBGCC)))
+endif
+
+# Performance benchmarks live under testing/perf, unit tests under
+# testing/selftests/units (where the shared runner looks for them).
+subdir-y += testing/perf
+subdir-y += testing/selftests/units

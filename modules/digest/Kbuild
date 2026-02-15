@@ -1,0 +1,65 @@
+# The digest backends. One of each family is selected and its directory is
+# built; the DYN line beside it is the same directory built as a loadable
+# module instead.
+#
+# What a size build does about the inlining is settled one directory down, and
+# it is the same seam in every one of them: a backend's built-in.h is read by
+# every translation unit that includes <crypto/digest.h>, so the bodies in it
+# are a copy per object, which is what a speed build wants and what a size
+# build has to be able to turn off. Optimizing for size each backend compiles
+# its bodies once and hands every other includer the declarations: the generic
+# backends through their own sha1.c/sha2.c/sha3.c, the assembly-backed ones
+# through the arch.c of their family. CC_SZ_DECLARE and CC_SZ_DEFINE
+# (<hpc/compiler.h>) are the two halves, and modules/net/tls/module.h is the
+# same seam a layer up.
+#
+# sha1/arch/, sha2/arch/ and sha3/arch/ are those families, and they are not
+# backends: they hold no built-in.h, are never entered as a directory, and are
+# where the bodies live rather than in each backend that has them. Nothing is
+# left of an assembly backend's C but what makes it that backend - the state
+# layout, the sizes and the block function - because the buffering, the counter
+# and the padding around a compression function are the same in all of them.
+# decl.h is what a backend includes always and arch.c what its Kbuild compiles
+# for a size build, against that backend through a -I. It is the arrangement
+# modules/cipher/ccm/ccm.c already uses for a mode over a block cipher; each
+# family's decl.h and arch.h say the rest.
+#
+# Two backends are not in a family's arch.h, for opposite reasons. The null/
+# ones have empty bodies, so there is nothing a call would save and nothing to
+# share; they have no arch.o and no line for one. sha3/ossl/x86_64/avx2 has too
+# much: its assembly absorbs whole rate blocks rather than permuting one state,
+# so the sponge around it is a different shape and stays in its own built-in.h -
+# it shares the family's declarations and arch.c and none of its bodies.
+
+obj-y += digest_info.o
+
+# A family's directory is its generic backend and the index of the others, so it
+# is entered whatever is selected, and once more under the generic's own symbols.
+# The second line builds nothing more (kbuild enters a directory once); it is
+# what scripts/gen-builtin-modules.sh reads. That script includes a backend's
+# built-in.h when the Kbuild one level up names the directory under a symbol that
+# is set, so a backend has to be listed by its immediate parent: listed from here
+# as sha1/aws/armv8/ it would build and link while every caller got the empty
+# fallback in sha1.h. The same two lines are in sha1/aws/Kbuild and its siblings
+# for an x86_64/ that has instruction-set variants below it.
+obj-y += sha1/
+obj-$(CONFIG_CRYPTO_SHA1_GENERIC) += sha1/
+obj-$(CONFIG_CRYPTO_SHA1_DYN_GENERIC) += sha1/
+
+obj-y += sha2/
+obj-$(CONFIG_CRYPTO_SHA2_GENERIC) += sha2/
+obj-$(CONFIG_CRYPTO_SHA2_DYN_GENERIC) += sha2/
+
+obj-y += sha3/
+obj-$(CONFIG_CRYPTO_SHA3) += sha3/
+obj-$(CONFIG_CRYPTO_SHA3_DYN_C) += sha3/
+
+# MD5, and only the one backend: nothing accelerates it and nothing should.
+# Off unless a build asked for the TLS 1.0/1.1 key schedule that needs it.
+obj-$(CONFIG_CRYPTO_MD5) += md5/
+obj-$(CONFIG_CRYPTO_MD5_DYN) += md5/
+
+# SM3, the same shape: one generic backend, off unless a build asked for the
+# ShangMi TLS 1.3 suites that hash under it.
+obj-$(CONFIG_CRYPTO_SM3) += sm3/
+obj-$(CONFIG_CRYPTO_SM3_DYN) += sm3/

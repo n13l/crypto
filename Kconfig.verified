@@ -1,0 +1,59 @@
+#
+# CRYPTO_VERIFIED: whether verified implementations are the only ones a build may
+# select. It is a property of the implementation and not of a vendor: aws-lc is
+# the only source of verified code today, and another one would be offered under
+# this same symbol. Sourced through Kconfig.crypto.
+#
+# It deliberately declares no default here. A bool without one is n, which is what
+# crypto standalone wants, and leaving it absent is what lets an embedding package
+# state its own policy — un declares "default y" and gets it. Adding a "default n"
+# line here would not be a no-op: kconfig takes the first default in file order,
+# so it would beat any override declared after the source line.
+#
+
+config CRYPTO_VERIFIED
+	bool "Use only verified cryptography"
+	help
+	  When enabled, only formally verified or audited cryptographic
+	  implementations are available for selection, whichever vendor they
+	  come from. Currently aws-lc is the only one that provides them, so
+	  this restricts algorithm choices to its implementations.
+
+	  This is not a performance option, and it is not the trade the two
+	  CRYPTO_VERIFIED_DECRYPT_* symbols are. Those buy speed by giving up an answer, and
+	  even a build that exists to measure throughput leaves them on, so
+	  that what it times is the same open a library's speed command
+	  times; this one it leaves on because there is nothing to give up.
+	  The aws-lc
+	  implementations are the same hand-written assembly as the
+	  alternatives, where the build targets the host CPU the default chains
+	  pin their SHA-NI, AVX2 or ARMv8 variant and verified is as often the
+	  faster route as the slower one. Saying n to go faster is backwards.
+
+	  What n buys is a wider menu of implementations, and in this tree
+	  that is a narrow thing: y hides the generic C and OpenSSL choices,
+	  and the digests are the only algorithms that have both: SHA-1,
+	  SHA-2 and SHA-3, with HMAC, PRF and HKDF following whichever digest
+	  is selected. AES, ChaCha20-Poly1305, the groups and the transforms
+	  have no OpenSSL variant to select and are aws-lc whatever this is
+	  set to. So for the common suites (AES-GCM, ChaCha20-Poly1305,
+	  X25519 and the NIST curves, SHA-2) the restriction is not felt at
+	  all.
+
+	  Where it is felt is a target aws-lc has no assembly for. Those
+	  digests exist for x86_64 and armv8, so on any other architecture, or
+	  under CONFIG_CC_CPU_ACCEL_NONE, y hides the portable C fallback and
+	  leaves the digest choice nowhere to land: the SHA-1, SHA-2 and
+	  SHA-3 selectors come out "none" — no digest in the build at all,
+	  and no HMAC, PRF or HKDF, which are not offered over a missing
+	  one — where n would have selected the generic implementation. Say
+	  n there.
+
+	  One caveat when measuring rather than shipping: OpenSSL modules
+	  dispatch on CPUID/hwcaps at run time whatever the build targeted,
+	  while the aws-lc variant is fixed at configure time. On a
+	  portable-CPU build that holds aws-lc to baseline assembly while
+	  OpenSSL still picks up the host's extensions, so a backend
+	  comparison belongs on a build that targets the host CPU.
+
+	  Currently needs the aws-lc submodule, which is initialized on demand.

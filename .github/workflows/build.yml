@@ -1,0 +1,435 @@
+name: Build
+
+on:
+  push:
+    branches: [ master, main ]
+  pull_request:
+    branches: [ master, main ]
+
+jobs:
+  linux-ubuntu-x86_64-modules:
+    name: Linux Ubuntu x86_64 dynamic modules
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -yq --no-install-recommends \
+            gperf flex bison libncurses-dev perl libcmocka-dev
+
+      - name: Configure
+        run: |
+          cat > defconfig <<'EOF'
+          CONFIG_CC_OPTIMIZE=y
+          CONFIG_CC_OPTIMIZE_FOR_SPEED=y
+          CONFIG_CC_PIC=y
+          CONFIG_CC_STRIP=y
+          CONFIG_CC_STDLIB=y
+          CONFIG_CC_CLIB=y
+          CONFIG_CRYPTO_TRANSFORM_HPACK=y
+          CONFIG_CRYPTO_TRANSFORM_QPACK=y
+          CONFIG_MODULES=y
+          CONFIG_CRYPTO_SHA3_DYN_C=m
+          CONFIG_CRYPTO_SHA1_DYN_GENERIC=m
+          CONFIG_CRYPTO_MD5_DYN=m
+          CONFIG_CRYPTO_SM3_DYN=m
+          CONFIG_CRYPTO_HMAC_MD5_DYN=m
+          CONFIG_CRYPTO_HMAC_SM3_DYN=m
+          CONFIG_CRYPTO_HKDF_SM3_DYN=m
+          CONFIG_CRYPTO_PRF_TLS1_DYN=m
+          CONFIG_CRYPTO_PRF_SM3_DYN=m
+          CONFIG_CRYPTO_CIPHER_DES3_DYN=m
+          CONFIG_CRYPTO_CIPHER_RC4_DYN=m
+          CONFIG_CRYPTO_CIPHER_SM4_DYN=m
+          CONFIG_CRYPTO_CIPHER_ARIA_DYN=m
+          CONFIG_CRYPTO_CIPHER_CAMELLIA_DYN=m
+          CONFIG_CRYPTO_GROUP_DYN_SM2=m
+          EOF
+          make olddefconfig
+
+      - name: Build
+        run: |
+          make -j$(nproc)
+          make -j$(nproc) modules
+
+      - name: Test
+        run: |
+          for t in digest hmac prf hkdf; do
+            obj/tools/$t
+          done
+
+      - name: Check
+        env:
+          CRYPTO_TEST_MODULES: 1 # their absence is a failure
+        run: make check
+
+  linux-ubuntu-arm64-modules:
+    name: Linux Ubuntu arm64 dynamic modules
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -yq --no-install-recommends \
+            gperf flex bison libncurses-dev perl libcmocka-dev
+
+      - name: Configure
+        run: |
+          cat > defconfig <<'EOF'
+          CONFIG_CC_OPTIMIZE=y
+          CONFIG_CC_OPTIMIZE_FOR_SPEED=y
+          CONFIG_CC_PIC=y
+          CONFIG_CC_STRIP=y
+          CONFIG_CC_STDLIB=y
+          CONFIG_CC_CLIB=y
+          CONFIG_CRYPTO_TRANSFORM_HPACK=y
+          CONFIG_CRYPTO_TRANSFORM_QPACK=y
+          CONFIG_MODULES=y
+          CONFIG_CRYPTO_SHA3_DYN_C=m
+          CONFIG_CRYPTO_SHA1_DYN_GENERIC=m
+          CONFIG_CRYPTO_MD5_DYN=m
+          CONFIG_CRYPTO_SM3_DYN=m
+          CONFIG_CRYPTO_HMAC_MD5_DYN=m
+          CONFIG_CRYPTO_HMAC_SM3_DYN=m
+          CONFIG_CRYPTO_HKDF_SM3_DYN=m
+          CONFIG_CRYPTO_PRF_TLS1_DYN=m
+          CONFIG_CRYPTO_PRF_SM3_DYN=m
+          CONFIG_CRYPTO_CIPHER_DES3_DYN=m
+          CONFIG_CRYPTO_CIPHER_RC4_DYN=m
+          CONFIG_CRYPTO_CIPHER_SM4_DYN=m
+          CONFIG_CRYPTO_CIPHER_ARIA_DYN=m
+          CONFIG_CRYPTO_CIPHER_CAMELLIA_DYN=m
+          CONFIG_CRYPTO_GROUP_DYN_SM2=m
+          EOF
+          make olddefconfig
+
+      - name: Build
+        run: |
+          make -j$(nproc)
+          make -j$(nproc) modules
+
+      - name: Test
+        run: |
+          for t in digest hmac prf hkdf; do
+            obj/tools/$t
+          done
+
+      - name: Check
+        env:
+          CRYPTO_TEST_MODULES: 1 # their absence is a failure
+        run: make check
+
+  linux-ubuntu-arm64-speed:
+    name: Linux Ubuntu arm64 (optimized for speed)
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -yq --no-install-recommends \
+            gperf flex bison libncurses-dev perl libcmocka-dev
+
+      - name: Configure
+        run: |
+          cat > defconfig <<'EOF'
+          CONFIG_CC_OPTIMIZE=y
+          CONFIG_CC_OPTIMIZE_FOR_SPEED=y
+          CONFIG_CC_CPU_ACCELERATION=y
+          CONFIG_CC_STRIP=y
+          CONFIG_CC_STDLIB=y
+          CONFIG_CC_CLIB=y
+          CONFIG_CRYPTO_TRANSFORM_HPACK=y
+          CONFIG_CRYPTO_TRANSFORM_QPACK=y
+          CONFIG_CRYPTO_VERIFIED=y
+          EOF
+          make olddefconfig
+
+      - name: Build
+        run: make -j$(nproc)
+
+      - name: Test
+        run: |
+          for t in digest cipher hmac prf hkdf group; do
+            obj/tools/$t
+          done
+
+      - name: Check
+        run: make check
+
+  linux-ubuntu-arm64-size:
+    name: Linux Ubuntu arm64 (optimized for size, minimal)
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -yq --no-install-recommends \
+            gperf flex bison libncurses-dev perl libcmocka-dev
+
+      - name: Configure
+        run: |
+          cat > defconfig <<'EOF'
+          CONFIG_CC_OPTIMIZE=y
+          CONFIG_CC_OPTIMIZE_FOR_SIZE=y
+          CONFIG_CC_CPU_ACCELERATION=y
+          CONFIG_CC_STRIP=y
+          # CONFIG_CC_STDLIB is not set
+          # CONFIG_CC_CLIB is not set
+          CONFIG_CRYPTO_VERIFIED=y
+          EOF
+          make olddefconfig
+
+      - name: Build
+        run: make -j$(nproc)
+
+      - name: Test
+        run: |
+          for t in digest cipher hmac prf hkdf group; do
+            obj/tools/$t
+          done
+
+  linux-ubuntu-x86_64-speed:
+    name: Linux Ubuntu x86_64 (optimized for speed)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -yq --no-install-recommends \
+            gperf flex bison libncurses-dev perl libcmocka-dev
+
+      - name: Configure
+        run: |
+          cat > defconfig <<'EOF'
+          CONFIG_CC_OPTIMIZE=y
+          CONFIG_CC_OPTIMIZE_FOR_SPEED=y
+          CONFIG_CC_CPU_ACCELERATION=y
+          CONFIG_CC_STRIP=y
+          CONFIG_CC_STDLIB=y
+          CONFIG_CC_CLIB=y
+          CONFIG_CRYPTO_TRANSFORM_HPACK=y
+          CONFIG_CRYPTO_TRANSFORM_QPACK=y
+          CONFIG_CRYPTO_VERIFIED=y
+          EOF
+          make olddefconfig
+
+      - name: Build
+        run: make -j$(nproc)
+
+      - name: Test
+        run: |
+          for t in digest cipher hmac prf hkdf group; do
+            obj/tools/$t
+          done
+
+      - name: Check
+        run: make check
+
+  bench-digest-x86_64:
+    name: Digest benchmark x86_64
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -yq --no-install-recommends \
+            gperf flex bison libncurses-dev perl python3-matplotlib
+
+      - name: Run benchmark
+        run: ./tools/testing/bats/scripts/bench-digest.sh
+
+      - name: Upload results
+        uses: actions/upload-artifact@v4
+        with:
+          name: bench-digest-x86_64
+          path: |
+            obj/bench/results.tsv
+            obj/bench/bench-digest.png
+            obj/bench/*.txt
+
+  bench-digest-arm64:
+    name: Digest benchmark arm64
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -yq --no-install-recommends \
+            gperf flex bison libncurses-dev perl python3-matplotlib
+
+      - name: Run benchmark
+        run: ./tools/testing/bats/scripts/bench-digest.sh
+
+      - name: Upload results
+        uses: actions/upload-artifact@v4
+        with:
+          name: bench-digest-arm64
+          path: |
+            obj/bench/results.tsv
+            obj/bench/bench-digest.png
+            obj/bench/*.txt
+
+  linux-ubuntu-x86_64-size:
+    name: Linux Ubuntu x86_64 (optimized for size, minimal)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -yq --no-install-recommends \
+            gperf flex bison libncurses-dev perl libcmocka-dev
+
+      - name: Configure
+        run: |
+          cat > defconfig <<'EOF'
+          CONFIG_CC_OPTIMIZE=y
+          CONFIG_CC_OPTIMIZE_FOR_SIZE=y
+          CONFIG_CC_CPU_ACCELERATION=y
+          CONFIG_CC_STRIP=y
+          # CONFIG_CC_STDLIB is not set
+          # CONFIG_CC_CLIB is not set
+          CONFIG_CRYPTO_VERIFIED=y
+          EOF
+          make olddefconfig
+
+      - name: Build
+        run: make -j$(nproc)
+
+      - name: Test
+        run: |
+          for t in digest cipher hmac prf hkdf group; do
+            obj/tools/$t
+          done
+
+  # The targets no hosted runner has: 32-bit, big-endian and PowerPC, cross
+  # built and run under qemu; plus the portable C build on x86_64.
+  cross:
+    name: Cross ${{ matrix.triple }} (${{ matrix.config }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: arm,     triple: arm-linux-gnueabihf,     config: default }
+          - { arch: i386,    triple: i686-linux-gnu,          config: default }
+          - { arch: s390,    triple: s390x-linux-gnu,         config: default }
+          - { arch: powerpc, triple: powerpc64le-linux-gnu,   config: default }
+          - { arch: powerpc, triple: powerpc-linux-gnu,       config: default }
+          - { arch: arm,     triple: arm-linux-gnueabihf,     config: nolibc }
+          - { arch: s390,    triple: s390x-linux-gnu,         config: nolibc }
+          - { arch: x86,     triple: x86_64-linux-gnu,        config: portable }
+          - { arch: x86,     triple: x86_64-linux-gnu,        config: full }
+          - { arch: x86,     triple: x86_64-linux-gnu,        config: full-nocleanse }
+          - { arch: s390,    triple: s390x-linux-gnu,         config: full }
+    env:
+      ARCH: ${{ matrix.arch }}
+      TRIPLE: ${{ matrix.triple }}
+      FLAVOUR: ${{ matrix.config }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -yq --no-install-recommends \
+            gperf flex bison libncurses-dev perl cmake make git ca-certificates
+          if [ "$TRIPLE" = x86_64-linux-gnu ]; then
+            sudo apt-get install -yq --no-install-recommends gcc libc6-dev libcmocka-dev
+          else
+            sudo apt-get install -yq --no-install-recommends \
+              gcc libc6-dev qemu-user-static binfmt-support
+            # with recommends: that is where the target's libc headers are
+            sudo apt-get install -yq "gcc-$TRIPLE"
+          fi
+          # the 32-bit x86 loader, to run i386 binaries on the runner itself
+          if [ "$ARCH" = i386 ]; then
+            sudo apt-get install -yq --no-install-recommends libc6-i386
+          fi
+
+      # no cross packages of cmocka: build it into the toolchain's sysroot
+      - name: Build cmocka for the target
+        if: matrix.triple != 'x86_64-linux-gnu'
+        run: |
+          git clone -q --depth 1 -b cmocka-1.1.7 https://gitlab.com/cmocka/cmocka.git /tmp/cmocka
+          cmake -S /tmp/cmocka -B /tmp/cmocka-build \
+            -DCMAKE_SYSTEM_NAME=Linux -DCMAKE_C_COMPILER="$TRIPLE-gcc" \
+            -DBUILD_SHARED_LIBS=OFF -DWITH_EXAMPLES=OFF -DUNIT_TESTING=OFF \
+            -DCMAKE_INSTALL_PREFIX="/usr/$TRIPLE" -DCMAKE_INSTALL_LIBDIR=lib
+          cmake --build /tmp/cmocka-build
+          sudo cmake --install /tmp/cmocka-build
+
+      - name: Configure, build and test
+        run: |
+          if [ "$TRIPLE" != x86_64-linux-gnu ]; then
+            export CROSS_COMPILE="$TRIPLE-" QEMU_LD_PREFIX="/usr/$TRIPLE"
+          fi
+          {
+            echo CONFIG_CC_OPTIMIZE=y
+            echo CONFIG_CC_STRIP=y
+            case "$FLAVOUR" in
+              nolibc)
+                echo CONFIG_CC_OPTIMIZE_FOR_SIZE=y
+                echo '# CONFIG_CC_STDLIB is not set'
+                echo '# CONFIG_CC_CLIB is not set'
+                ;;
+              *)
+                echo CONFIG_CC_OPTIMIZE_FOR_SPEED=y
+                echo CONFIG_CC_STDLIB=y
+                echo CONFIG_CC_CLIB=y
+                echo CONFIG_CRYPTO_TRANSFORM_HPACK=y
+                echo CONFIG_CRYPTO_TRANSFORM_QPACK=y
+                ;;
+            esac
+            # every algorithm that is off by default
+            case "$FLAVOUR" in full*)
+              for o in MD5 SM3 HMAC_MD5 HMAC_SM3 HKDF_SM3 PRF_TLS1 PRF_SM3 \
+                       CIPHER_DES3 CIPHER_RC4 CIPHER_SM4 CIPHER_ARIA \
+                       CIPHER_CAMELLIA GROUP_SM2_SEL_GENERIC; do
+                echo CONFIG_CRYPTO_$o=y
+              done
+              ;;
+            esac
+            if [ "$FLAVOUR" = full-nocleanse ]; then
+              echo '# CONFIG_CRYPTO_CLEANSE is not set'
+            fi
+            if [ "$FLAVOUR" = portable ]; then
+              echo CONFIG_CC_CPU_ACCEL_NONE=y
+            fi
+          } > defconfig
+          make olddefconfig
+          make -j$(nproc)
+          make test

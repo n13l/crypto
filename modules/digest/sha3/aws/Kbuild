@@ -1,0 +1,5 @@
+# SHA3 from aws-lc, by architecture.
+obj-$(CONFIG_CRYPTO_SHA3_AWS_X86_64) += x86_64/
+obj-$(CONFIG_CRYPTO_SHA3_DYN_AWS_X86_64) += x86_64/
+obj-$(CONFIG_CRYPTO_SHA3_AWS_ARMV8) += armv8/
+obj-$(CONFIG_CRYPTO_SHA3_DYN_AWS_ARMV8) += armv8/

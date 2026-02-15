@@ -1,0 +1,72 @@
+menu "Key Encapsulation (ML-KEM)"
+
+#
+# ML-KEM (FIPS 203). A primitive and not a registered algorithm: it is called
+# through <crypto/mlkem.h>, and the TLS hybrid groups (X25519MLKEM768,
+# SecP256r1MLKEM768, SecP384r1MLKEM1024) are what put it on the wire. Linked
+# into the base library also in a CONFIG_MODULES build.
+#
+# There is one implementation, mlkem-native as aws-lc imports it, whose C has
+# CBMC proofs of memory and type safety and whose AArch64 and x86_64 arithmetic
+# has HOL Light proofs of functional correctness. What the choice picks is the
+# arithmetic backend and the Keccak under it.
+#
+config CRYPTO_KEM_MLKEM
+	bool
+
+config CRYPTO_KEM_MLKEM_AWS
+	bool
+
+config CRYPTO_KEM_MLKEM_AWS_X86_64
+	bool
+
+config CRYPTO_KEM_MLKEM_AWS_ARMV8
+	bool
+
+choice
+	prompt "ML-KEM-512/768/1024 implementation"
+	default CRYPTO_KEM_MLKEM_SEL_AWS_X86_64 if CC_CPU_ACCELERATION && SRCARCH = "x86" && X86_64
+	default CRYPTO_KEM_MLKEM_SEL_AWS_ARMV8 if CC_CPU_ACCELERATION && SRCARCH = "arm64"
+	default CRYPTO_KEM_MLKEM_SEL_AWS if !CRYPTO_VERIFIED
+	default CRYPTO_KEM_MLKEM_SEL_N
+	help
+	  Select the ML-KEM implementation. The hybrid TLS groups
+	  (X25519MLKEM768 and the NIST-curve pairs) compute only when one is
+	  selected; without it they are identified and no more.
+
+config CRYPTO_KEM_MLKEM_SEL_N
+	bool "None"
+	help
+	  Do not include ML-KEM.
+
+config CRYPTO_KEM_MLKEM_SEL_AWS
+	bool "aws-lc mlkem-native (portable C)"
+	depends on !CRYPTO_VERIFIED
+	select CRYPTO_KEM_MLKEM
+	select CRYPTO_KEM_MLKEM_AWS
+	help
+	  mlkem-native's C with this tree's own portable Keccak. The ML-KEM
+	  code is the verified one, but the Keccak under it is not, so a
+	  CONFIG_CRYPTO_VERIFIED build does not offer it.
+
+config CRYPTO_KEM_MLKEM_SEL_AWS_X86_64
+	bool "aws-lc mlkem-native (x86_64 AVX2)"
+	depends on SRCARCH = "x86" && X86_64 && CC_CPU_ACCELERATION
+	select CRYPTO_KEM_MLKEM
+	select CRYPTO_KEM_MLKEM_AWS_X86_64
+	help
+	  mlkem-native with its AVX2 arithmetic and s2n-bignum's Keccak.
+	  Unless the processor family guarantees AVX2, it is looked for at
+	  run time and a CPU without it runs the same code's portable C.
+
+config CRYPTO_KEM_MLKEM_SEL_AWS_ARMV8
+	bool "aws-lc mlkem-native (ARMv8 NEON)"
+	depends on SRCARCH = "arm64" && CC_CPU_ACCELERATION
+	select CRYPTO_KEM_MLKEM
+	select CRYPTO_KEM_MLKEM_AWS_ARMV8
+	help
+	  mlkem-native with its NEON arithmetic and s2n-bignum's Keccak.
+
+endchoice
+
+endmenu

@@ -1,0 +1,7 @@
+ifdef CONFIG_CC_OPTIMIZE_FOR_SIZE
+obj-$(CONFIG_CRYPTO_SM3) += sm3.o
+endif
+# named for the digest: Kbuild records loadable modules by base name alone, so of
+# two called module.o only one is ever linked
+obj-$(CONFIG_CRYPTO_SM3_DYN) += sm3-generic.o
+sm3-generic-objs := module.o

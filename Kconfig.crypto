@@ -1,0 +1,12 @@
+#
+# Crypto policy options, for crypto's own Kconfig and for a tree that embeds this
+# package (un) — the decisions about *which* implementations a build may select
+# and *what* an open is allowed to skip. They are defined once, in the two files
+# below, and both trees source this one rather than keeping a copy in step by hand:
+# "$CRYPTO_DIR/Kconfig.crypto" resolves in either tree.
+#
+# The files carry no menu of their own so each package can place these where its
+# own menu structure wants them; crypto standalone has them in "Crypto options".
+#
+source "$CRYPTO_DIR/Kconfig.verified"
+source "$CRYPTO_DIR/Kconfig.policy"

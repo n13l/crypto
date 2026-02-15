@@ -1,0 +1,3 @@
+# ML-KEM (FIPS 203): one implementation, mlkem-native as aws-lc imports it,
+# portable or with an arithmetic backend. Each level lists the next.
+obj-y += aws/

@@ -1,0 +1,5 @@
+# SHA2 from OpenSSL, by architecture.
+obj-$(CONFIG_CRYPTO_SHA2_OSSL_X86_64) += x86_64/
+obj-$(CONFIG_CRYPTO_SHA2_DYN_OSSL_X86_64) += x86_64/
+obj-$(CONFIG_CRYPTO_SHA2_OSSL_ARMV8) += armv8/
+obj-$(CONFIG_CRYPTO_SHA2_DYN_OSSL_ARMV8) += armv8/

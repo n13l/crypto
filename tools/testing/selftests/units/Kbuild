@@ -1,0 +1,123 @@
+# crypto unit selftests.
+#
+# Sources drop the test_ prefix (the directory already says testing); the built
+# binaries keep it, because the shared runner discovers unit executables through
+# a tools/testing/selftests/units/test_* glob (scripts/run-check.sh), and the
+# bats suite next door runs each one as a case.
+#
+# cipher/ and transform/ hold the sources of what modules/ keeps under the same
+# names. Only sources: every binary is linked here, where the glob looks, and
+# cipher/sm4.c is test_cipher_sm4.
+#
+#   test_wire  the wire cursor (crypto/wire.h): the bounds tests every parser
+#              above it stands on, driven against an unmapped guard page so a
+#              read past the end of a run is a signal and not a silent pass.
+#              It links nothing - the cursor is a header of static inlines.
+#
+#   test_chachapoly
+#              the ChaCha20-Poly1305 AEAD, against RFC 8439 and against the
+#              lengths its backends branch on. It links the algorithm archive
+#              rather than one implementation, so the same cases run against
+#              whichever backend CONFIG_CRYPTO_CIPHER_CHACHA20_SEL_* picked.
+#
+#   test_gcm   AES-128/256-GCM, the other AEAD the record layer opens with:
+#              the GCM specification's own vectors, then round trips at every
+#              record length. Linked and configured like test_chachapoly.
+#   test_unaligned
+#              the byte order helpers of hpc/mem/unaligned.h, which every
+#              target must agree on; header only, so it builds everywhere.
+#
+# Makefile.build makes the directories obj-y needs; those of a test are ours.
+_dummy := $(shell mkdir -p $(obj)/cipher $(obj)/transform)
+
+# wire and lv are header only, so they build in every configuration. What is
+# under CONFIG_MODULES=n below links the algorithm archive, which holds no
+# algorithms when they are loadable modules.
+cmockatest-y := test_wire test_lv
+test_wire-y := wire.o
+test_lv-y := lv.o
+cmockatest-y += test_unaligned
+test_unaligned-y := unaligned.o
+
+# Off by default, so these compile the implementation in where the archive
+# lacks it, and run in every configuration.
+cmockatest-y += test_cipher_sm4
+test_cipher_sm4-y := cipher/sm4.o
+CMOCKA_LIBS_test_cipher_sm4 = $(CRYPTO_MODULES)/built-in.o
+cmockatest-y += test_cipher_aria
+test_cipher_aria-y := cipher/aria.o
+CMOCKA_LIBS_test_cipher_aria = $(CRYPTO_MODULES)/built-in.o
+cmockatest-y += test_cipher_camellia
+test_cipher_camellia-y := cipher/camellia.o
+CMOCKA_LIBS_test_cipher_camellia = $(CRYPTO_MODULES)/built-in.o
+cmockatest-y += test_cipher_legacy
+test_cipher_legacy-y := cipher/legacy.o
+CMOCKA_LIBS_test_cipher_legacy = $(CRYPTO_MODULES)/built-in.o
+cmockatest-y += test_hpack
+test_hpack-y := transform/hpack.o
+CMOCKA_LIBS_test_hpack = $(CRYPTO_MODULES)/built-in.o
+cmockatest-y += test_qpack
+test_qpack-y := transform/qpack.o
+CMOCKA_LIBS_test_qpack = $(CRYPTO_MODULES)/built-in.o
+
+# The loadable modules ("make modules"), opened as a host program would. The
+# test is that host: what the modules import is exported from it.
+ifdef CONFIG_MODULES
+cmockatest-y += test_modules
+test_modules-y := modules.o
+# ML-KEM is base library and not a module: the host links it for the hybrid
+# groups' module to import, as any host linking the library would.
+CMOCKA_LIBS_test_modules = -rdynamic -ldl \
+	$(if $(CONFIG_CRYPTO_KEM_MLKEM),$(CRYPTO_MODULES)/kem/built-in.o)
+endif
+
+ifndef CONFIG_MODULES
+cmockatest-y += test_chachapoly
+test_chachapoly-y := cipher/chachapoly.o
+CMOCKA_LIBS_test_chachapoly = $(CRYPTO_MODULES)/built-in.o
+cmockatest-y += test_gcm
+test_gcm-y := cipher/gcm.o
+CMOCKA_LIBS_test_gcm = $(CRYPTO_MODULES)/built-in.o
+cmockatest-y += test_ccm
+test_ccm-y := cipher/ccm.o
+CMOCKA_LIBS_test_ccm = $(CRYPTO_MODULES)/built-in.o
+# ML-KEM: the first aws-lc vector of each level always, all of them when the
+# vendored KAT files can be read where the build left them.
+ifdef CONFIG_CRYPTO_KEM_MLKEM
+cmockatest-y += test_mlkem
+test_mlkem-y := mlkem.o
+CMOCKA_CFLAGS += -DMLKEM_KAT_DIR='"$(abspath $(srctree))/vendor/aws-lc/crypto/fipsmodule/ml_kem/kat"'
+CMOCKA_LIBS_test_mlkem = $(CRYPTO_MODULES)/built-in.o
+endif
+cmockatest-y += test_group
+test_group-y := group.o
+CMOCKA_LIBS_test_group = $(CRYPTO_MODULES)/built-in.o
+cmockatest-y += test_digest
+test_digest-y := digest.o
+CMOCKA_LIBS_test_digest = $(CRYPTO_MODULES)/built-in.o
+cmockatest-y += test_hmac
+test_hmac-y := hmac.o
+CMOCKA_LIBS_test_hmac = $(CRYPTO_MODULES)/built-in.o
+cmockatest-y += test_hkdf
+test_hkdf-y := hkdf.o
+CMOCKA_LIBS_test_hkdf = $(CRYPTO_MODULES)/built-in.o
+cmockatest-y += test_prf
+test_prf-y := prf.o
+CMOCKA_LIBS_test_prf = $(CRYPTO_MODULES)/built-in.o
+# runs what it inspects on a thread's stack
+cmockatest-y += test_cleanse
+test_cleanse-y := cleanse.o
+CMOCKA_LIBS_test_cleanse = $(CRYPTO_MODULES)/built-in.o -lpthread
+cmockatest-y += test_cipher_aes
+test_cipher_aes-y := cipher/aes.o
+CMOCKA_LIBS_test_cipher_aes = $(CRYPTO_MODULES)/built-in.o
+cmockatest-y += test_cipher_chacha
+test_cipher_chacha-y := cipher/chacha.o
+CMOCKA_LIBS_test_cipher_chacha = $(CRYPTO_MODULES)/built-in.o
+cmockatest-y += test_cipher_registry
+test_cipher_registry-y := cipher/registry.o
+CMOCKA_LIBS_test_cipher_registry = $(CRYPTO_MODULES)/built-in.o
+cmockatest-$(CONFIG_CRYPTO_TRANSFORM_KEYLOG) += test_keylog
+test_keylog-y := transform/keylog.o
+CMOCKA_LIBS_test_keylog = $(CRYPTO_MODULES)/built-in.o
+endif

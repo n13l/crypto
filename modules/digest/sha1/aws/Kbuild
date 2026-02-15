@@ -1,0 +1,7 @@
+# SHA1 from aws-lc, by architecture.
+# x86_64/ is always entered, for its variants; see ../../Kbuild.
+obj-y += x86_64/
+obj-$(CONFIG_CRYPTO_SHA1_AWS_X86_64) += x86_64/
+obj-$(CONFIG_CRYPTO_SHA1_DYN_AWS_X86_64) += x86_64/
+obj-$(CONFIG_CRYPTO_SHA1_AWS_ARMV8) += armv8/
+obj-$(CONFIG_CRYPTO_SHA1_DYN_AWS_ARMV8) += armv8/

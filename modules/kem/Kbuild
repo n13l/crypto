@@ -1,0 +1,3 @@
+# Key encapsulation mechanisms. Nothing here registers: the primitives are
+# called directly (<crypto/mlkem.h>), by the hybrid groups among others.
+obj-y += mlkem/

@@ -1,0 +1,11 @@
+# ML-KEM from aws-lc's mlkem-native, portable C: the vendored sources are
+# included by mlkem.c, one translation unit for all three parameter sets.
+MLKEM_SRC := $(srctree)/vendor/aws-lc/crypto/fipsmodule/ml_kem
+MLKEM_DIR := $(srctree)/$(CRYPTO_DIR)/modules/kem/mlkem/aws
+
+obj-$(CONFIG_CRYPTO_KEM_MLKEM_AWS) += mlkem.o
+CFLAGS_mlkem.o := -I$(MLKEM_DIR) -I$(MLKEM_SRC)
+
+# The accelerated backends.
+obj-$(CONFIG_CRYPTO_KEM_MLKEM_AWS_X86_64) += x86_64/
+obj-$(CONFIG_CRYPTO_KEM_MLKEM_AWS_ARMV8)  += armv8/
