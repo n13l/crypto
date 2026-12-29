@@ -76,6 +76,11 @@ endmenu
 # aws-lc has no menu: it is not built as a library and has nothing to configure,
 # its assembly is compiled straight into the backends that name it.
 #
+# yyjson has none either: it is one C file, compiled into modules/transform/json
+# with whatever of it that transform's options ask for. They are with the
+# transform ("Crypto modules", "Transforms"), where a tree that embeds this
+# package and keeps a vendor/Kconfig of its own gets them too.
+#
 
 menu "rustls"
 

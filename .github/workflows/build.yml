@@ -152,6 +152,8 @@ jobs:
           CONFIG_CC_CLIB=y
           CONFIG_CRYPTO_TRANSFORM_HPACK=y
           CONFIG_CRYPTO_TRANSFORM_QPACK=y
+          CONFIG_CRYPTO_TRANSFORM_JSON=y
+          CONFIG_CRYPTO_TRANSFORM_ASN1=y
           CONFIG_CRYPTO_VERIFIED=y
           EOF
           make olddefconfig
@@ -229,6 +231,8 @@ jobs:
           CONFIG_CC_CLIB=y
           CONFIG_CRYPTO_TRANSFORM_HPACK=y
           CONFIG_CRYPTO_TRANSFORM_QPACK=y
+          CONFIG_CRYPTO_TRANSFORM_JSON=y
+          CONFIG_CRYPTO_TRANSFORM_ASN1=y
           CONFIG_CRYPTO_VERIFIED=y
           EOF
           make olddefconfig
@@ -421,6 +425,12 @@ jobs:
                        CIPHER_CAMELLIA GROUP_SM2_SEL_GENERIC; do
                 echo CONFIG_CRYPTO_$o=y
               done
+              # and the JSON transform, with every part of yyjson built
+              for o in "" _NON_STANDARD _INCR _WRITER _UTILS _FILE; do
+                echo CONFIG_CRYPTO_TRANSFORM_JSON$o=y
+              done
+              # and what the ASN.1 visitors do not inline
+              echo CONFIG_CRYPTO_TRANSFORM_ASN1=y
               ;;
             esac
             if [ "$FLAVOUR" = full-nocleanse ]; then

@@ -75,15 +75,15 @@ extern void chacha20_poly1305_seal(u8 *out_ciphertext, const u8 *plaintext,
  * left to the two-pass path, which is also where a build without NEON goes.
  */
 static inline int
-chachapoly_fused_capable(const struct chachapoly_ctx *ctx, int tag_len)
+chachapoly_fused_capable(const struct chachapoly_ctx *ctx, int auth)
 {
 #if defined(CONFIG_NEON)
-	return ctx->key_bits == 256 && tag_len == POLY1305_TAGLEN;
+	return ctx->key_bits == 256 && auth;
 #else
 	/* ARMV7_NEON == bit 0; populated only under runtime accel. */
 	extern unsigned int OPENSSL_armcap_P;
 
-	return ctx->key_bits == 256 && tag_len == POLY1305_TAGLEN &&
+	return ctx->key_bits == 256 && auth &&
 	       (OPENSSL_armcap_P & 1u);
 #endif
 }

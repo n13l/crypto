@@ -28,10 +28,10 @@ struct sm3 {
 #endif
 
 /*
- * ...and the operations on it. Every caller of these is behind a
- * HAVE_DIGEST_SM3_BUILT_IN or a CONFIG_CRYPTO_SM3 of its own, so nothing reads
- * what they leave behind; they exist so that a call site does not need an
- * #ifdef to compile.
+ * ...and the operations on it. They do nothing, and exist so that a call site
+ * does not need an #ifdef to compile. digest_init() refuses the algorithm in
+ * such a build; a caller of the arch_sm3_* names themselves has to be behind a
+ * HAVE_DIGEST_SM3_BUILT_IN or a CONFIG_CRYPTO_SM3 of its own.
  */
 #ifndef __CRYPTO_ARCH_SM3_H__
 #define __CRYPTO_ARCH_SM3_H__

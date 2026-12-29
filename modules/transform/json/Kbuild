@@ -1,0 +1,10 @@
+# JSON (RFC 8259): the vendored yyjson, one translation unit.
+#
+# Built in only, like hpack/ and qpack/ beside it: the library is reached by
+# direct calls - <crypto/json.h>, or yyjson's own API through ../json.h - so
+# there is nothing for the module dispatcher to register and no DYN variant.
+#
+# json.c includes vendor/yyjson/src/yyjson.c by a path relative to itself, so
+# no include directory is added here and none has to be mirrored by a tree
+# that embeds this package: the submodule only has to be checked out.
+obj-$(CONFIG_CRYPTO_TRANSFORM_JSON) += json.o

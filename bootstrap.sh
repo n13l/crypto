@@ -21,6 +21,10 @@
 #   vendor/rustls           the TLS benchmark library (CONFIG_TEST_RUSTLS);
 #                           configure is a cheap `cargo fetch`, the build only
 #                           runs when that test is enabled
+#   vendor/yyjson           the JSON library crypto/json.h stands on
+#                           (CONFIG_CRYPTO_TRANSFORM_JSON, off by default); its
+#                           unit test compiles it in either way, so `make
+#                           check` covers it in every configuration
 #   vendor/bats-*           the bats integration-test framework, for `make check`
 #
 # openssl and aws-lc are both required by the DEFAULT configuration — the digest
@@ -33,7 +37,8 @@
 # and initializes openssl/aws-lc/rustls itself, so this script is NOT run there —
 # un's own bootstrap.sh covers it, and crypto's vendor/{kbuild,hpc} plus its own
 # bats copies are deliberately left uninitialized. It is for a standalone crypto
-# checkout.
+# checkout. un's bootstrap.sh checks out yyjson with those three, in place: it
+# is compiled by a path relative to this package, so it needs no symlink there.
 #
 set -e
 cd "$(dirname "$0")"
@@ -43,6 +48,9 @@ git submodule update --init vendor/kbuild vendor/hpc
 
 echo "crypto: initializing OpenSSL + aws-lc + rustls vendor sources ..."
 git submodule update --init vendor/openssl vendor/aws-lc vendor/rustls
+
+echo "crypto: initializing yyjson (JSON transform and its unit test) ..."
+git submodule update --init vendor/yyjson
 
 echo "crypto: initializing bats test framework ..."
 git submodule update --init \

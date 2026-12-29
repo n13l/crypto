@@ -24,7 +24,13 @@
 #ifndef __CRYPTO_BASE64_H__
 #define __CRYPTO_BASE64_H__
 
-unsigned int                                                                    
+#include <hpc/compiler.h>
+
+/*
+ * Writes b64_encode_len(|len|) characters, without a terminating NUL, and
+ * returns how many that was.
+ */
+unsigned int
 b64_encode(byte *dst, const byte *src, unsigned int len);
 
 static inline unsigned

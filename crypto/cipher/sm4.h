@@ -89,8 +89,7 @@ sm4_gcm_decrypt(u8 *output, const u8 *input, int input_length,
  * SM4-CCM (SP 800-38C over SM4), the mode ../aes/ccm.h describes, compiled
  * from the same ../../modules/cipher/ccm/ccm.c over this block cipher: a
  * 12-byte nonce, a tag of 16 (TLS_SM4_CCM_SM3) appended to the ciphertext,
- * SM4_CCM_AUTH_FAILURE on a tag that does not verify. What a failed decrypt
- * leaves in |output| is unauthenticated bytes — see that header.
+ * SM4_CCM_AUTH_FAILURE on a tag that does not verify, with |output| cleared.
  */
 #define SM4_CCM_AUTH_FAILURE 0x55555556
 

@@ -34,7 +34,7 @@ struct prf_context;
 
 /* HMAC-SHA-224 over a vector of message segments */
 
-static inline void
+static __attribute__((noinline, unused)) void
 hmac_sha224_vec(const u8 *key, unsigned int key_len, unsigned int num,
                 const u8 **msg, const unsigned int *msg_len, u8 *mac)
 {
@@ -113,11 +113,13 @@ prf_sha224(struct prf_context *prf,
 
 	crypto_memzero(A, sizeof(A));
 	crypto_memzero(P, sizeof(P));
+	/* the pads, where the compiler spilled them */
+	crypto_cleanse_stack();
 }
 
 /* HMAC-SHA-256 over a vector of message segments */
 
-static inline void
+static __attribute__((noinline, unused)) void
 hmac_sha256_vec(const u8 *key, unsigned int key_len, unsigned int num,
                 const u8 **msg, const unsigned int *msg_len, u8 *mac)
 {
@@ -196,11 +198,13 @@ prf_sha256(struct prf_context *prf,
 
 	crypto_memzero(A, sizeof(A));
 	crypto_memzero(P, sizeof(P));
+	/* the pads, where the compiler spilled them */
+	crypto_cleanse_stack();
 }
 
 /* HMAC-SHA-384 over a vector of message segments */
 
-static inline void
+static __attribute__((noinline, unused)) void
 hmac_sha384_vec(const u8 *key, unsigned int key_len, unsigned int num,
                 const u8 **msg, const unsigned int *msg_len, u8 *mac)
 {
@@ -279,11 +283,13 @@ prf_sha384(struct prf_context *prf,
 
 	crypto_memzero(A, sizeof(A));
 	crypto_memzero(P, sizeof(P));
+	/* the pads, where the compiler spilled them */
+	crypto_cleanse_stack();
 }
 
 /* HMAC-SHA-512 over a vector of message segments */
 
-static inline void
+static __attribute__((noinline, unused)) void
 hmac_sha512_vec(const u8 *key, unsigned int key_len, unsigned int num,
                 const u8 **msg, const unsigned int *msg_len, u8 *mac)
 {
@@ -362,4 +368,6 @@ prf_sha512(struct prf_context *prf,
 
 	crypto_memzero(A, sizeof(A));
 	crypto_memzero(P, sizeof(P));
+	/* the pads, where the compiler spilled them */
+	crypto_cleanse_stack();
 }

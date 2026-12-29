@@ -55,10 +55,12 @@ void AES_AWS_GHASH_GHASH(uint8_t Xi[16], const u128 Htable[16],
 
 /*
  * Whether this CPU has what the assembly uses: AES-NI, PCLMULQDQ and SSSE3, or
- * the ARMv8 AES and PMULL instructions. Every entry point asks, and runs the
- * portable code (soft-names.h) when the answer is no - a runtime-accelerated
+ * the ARMv8 AES and PMULL instructions. The wrappers below ask, and run the
+ * constant-time C of aes-nohw.c when the answer is no - a runtime-accelerated
  * build promises to work on any CPU of the architecture. A build whose target
- * already guarantees the instructions answers at compile time.
+ * already guarantees the instructions answers at compile time; one compiled
+ * with -DAES_AWS_FORCE_SOFT always runs the C, which is how it is tested on a
+ * machine that has the instructions.
  */
 static inline int
 aes_aws_usable(void)
@@ -89,6 +91,100 @@ aes_aws_usable(void)
 	}
 	return cached > 0;
 #endif
+}
+
+/* The same primitives in constant-time C (aes-nohw.c). */
+int aes_soft_set_key(const uint8_t *user_key, int bits, AES_KEY *key);
+void aes_soft_encrypt(const uint8_t *in, uint8_t *out, const AES_KEY *key);
+void aes_soft_cbc_encrypt(const uint8_t *in, uint8_t *out, size_t length,
+			  const AES_KEY *key, uint8_t *ivec, int enc);
+void aes_soft_ctr32_encrypt_blocks(const uint8_t *in, uint8_t *out,
+				   size_t blocks, const AES_KEY *key,
+				   const uint8_t ivec[16]);
+void aes_soft_ghash_init(u128 Htable[16], const uint64_t H[2]);
+void aes_soft_ghash(uint8_t Xi[16], const u128 Htable[16], const uint8_t *inp,
+		    size_t len);
+
+/*
+ * What the glue calls: the assembly, or the C on a CPU without it. A schedule
+ * or an Htable is only good for the implementation that made it, and both come
+ * from here, so the two never mix.
+ */
+static inline int
+aes_aws_set_encrypt_key(const uint8_t *user_key, int bits, AES_KEY *key)
+{
+	return aes_aws_usable() ? aes_hw_set_encrypt_key(user_key, bits, key)
+				: aes_soft_set_key(user_key, bits, key);
+}
+
+static inline int
+aes_aws_set_decrypt_key(const uint8_t *user_key, int bits, AES_KEY *key)
+{
+	return aes_aws_usable() ? aes_hw_set_decrypt_key(user_key, bits, key)
+				: aes_soft_set_key(user_key, bits, key);
+}
+
+static inline void
+aes_aws_encrypt(const uint8_t *in, uint8_t *out, const AES_KEY *key)
+{
+	if (aes_aws_usable())
+		aes_hw_encrypt(in, out, key);
+	else
+		aes_soft_encrypt(in, out, key);
+}
+
+/* whole blocks only; |ivec| is advanced */
+static inline void
+aes_aws_cbc_encrypt(const uint8_t *in, uint8_t *out, size_t length,
+		    const AES_KEY *key, uint8_t *ivec, int enc)
+{
+	if (aes_aws_usable())
+		aes_hw_cbc_encrypt(in, out, length, key, ivec, enc);
+	else
+		aes_soft_cbc_encrypt(in, out, length, key, ivec, enc);
+}
+
+/* |ivec| is not advanced */
+static inline void
+aes_aws_ctr32_encrypt_blocks(const uint8_t *in, uint8_t *out, size_t blocks,
+			     const AES_KEY *key, const uint8_t ivec[16])
+{
+	if (aes_aws_usable())
+		aes_hw_ctr32_encrypt_blocks(in, out, blocks, key, ivec);
+	else
+		aes_soft_ctr32_encrypt_blocks(in, out, blocks, key, ivec);
+}
+
+static inline void
+aes_aws_ghash_init(u128 Htable[16], const uint64_t H[2])
+{
+	if (aes_aws_usable())
+		AES_AWS_GHASH_INIT(Htable, H);
+	else
+		aes_soft_ghash_init(Htable, H);
+}
+
+/* Xi = Xi * H */
+static inline void
+aes_aws_gmult(uint8_t Xi[16], const u128 Htable[16])
+{
+	static const uint8_t zero[16];
+
+	if (aes_aws_usable())
+		AES_AWS_GHASH_GMULT(Xi, Htable);
+	else
+		aes_soft_ghash(Xi, Htable, zero, sizeof(zero));
+}
+
+/* ...and over whole blocks of input */
+static inline void
+aes_aws_ghash(uint8_t Xi[16], const u128 Htable[16], const uint8_t *inp,
+	      size_t len)
+{
+	if (aes_aws_usable())
+		AES_AWS_GHASH_GHASH(Xi, Htable, inp, len);
+	else
+		aes_soft_ghash(Xi, Htable, inp, len);
 }
 
 #endif

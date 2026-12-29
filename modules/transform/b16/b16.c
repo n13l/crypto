@@ -21,12 +21,10 @@
  * THE SOFTWARE.
  */
 
-#include <sys/compiler.h>
+#include <hpc/compiler.h>
 #include <string.h>
 #include <ctype.h>
 #include "b16.h"
-
-static const u16 b16_prefix = '0' << 8 | 'x'; 
 
 void
 b16_encode(const u8 *src, size_t bytes, char *dst)
@@ -41,8 +39,10 @@ b16_encode(const u8 *src, size_t bytes, char *dst)
 	*_ds = 0;
 }
 
-static unsigned int b16(unsigned int c)
+static unsigned int b16(unsigned char ch)
 {
+	unsigned int c = ch;
+
 	c = toupper(c); c -= '0';
 	return (c < 10) ? c : (c - 7);
 }
@@ -50,7 +50,7 @@ static unsigned int b16(unsigned int c)
 void
 b16_decode(const char *str, size_t len, u8 *buf, size_t size)
 {
-	for (u8 *p = buf; size > (p - buf);) {
+	for (u8 *p = buf; size > (size_t)(p - buf);) {
 		if (len < 2)
 			return;
 		*p++ = (b16(str[0]) << 4) | b16(str[1]);
@@ -74,7 +74,7 @@ b16_decode_fast(const char *str, size_t len, u8 *buf)
 void
 b16_decode_adjust(const char *str, size_t len, u8 *buf)
 {
-	if (len > 1 && b16_prefix == *((u16*)str)) {
+	if (len > 1 && str[0] == '0' && str[1] == 'x') {
 		str += 2; len -= 2;
 	}
 
@@ -90,43 +90,3 @@ b16_decode_adjust(const char *str, size_t len, u8 *buf)
 		}
 	}
 }
-
-#ifdef TEST_VECTORS
-
-static const char input1[] = "0xfafa";
-static const char input2[] = "fa-fa";
-static const char input3[] = "fa fa";
-static const char input4[] = "fafa";
-
-static const u8 expected1[] = {0xfa, 0xfa};
-
-static inline void
-test(const u8 *buf, unsigned int buf_len, const u8 *exp, unsigned int exp_len)
-{
-	fprintf(stderr, "\n expected size: %d %d\n", buf_len, exp_len);
-	if (buf_len != exp_len)
-		goto failed;
-	if (memcmp(buf, exp, buf_len))
-		goto failed;
-
-	return;
-
-failed:
-	fprintf(stderr, "Test failed.\n");
-	exit(EXIT_FAILURE);
-}
-
-int
-main(int argc, char *argv[])
-{
-	u8 output[64];
-	unsigned int size;
-
-	printf("b16_decode validation test\n\n");
-	size = b16_decode(input1, 6, output);
-	test(output, size, expected1, sizeof(expected1));
-	printf("\nAll tests passed.\n");
-	return 0;
-}
-
-#endif

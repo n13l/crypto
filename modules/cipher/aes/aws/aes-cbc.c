@@ -12,7 +12,6 @@
 #include <crypto/cipher/aes.h>
 #include <crypto/cipher/wipe.h>
 #include "internal.h"
-#include "soft.h"
 
 struct aws_aes_cbc {
 	uint8_t iv[AES_BLOCKLEN];
@@ -25,7 +24,7 @@ _Static_assert(sizeof(struct aws_aes_cbc) <= sizeof(struct aes128_ctx),
 _Static_assert(sizeof(struct aws_aes_cbc) <= sizeof(struct aes256_ctx),
 	       "aws AES-CBC state does not fit in struct aes256_ctx");
 
-/* AES-NI / ARMv8 need no precomputed tables. */
+/* Neither the assembly nor aes-nohw.c needs precomputed tables. */
 void aes_init_keygen_tables(void) {}
 
 static void
@@ -47,9 +46,9 @@ cbc_crypt(struct aws_aes_cbc *c, u8 *buf, u32 length, int enc)
 	int rv;
 
 	if (enc)
-		rv = aes_hw_set_encrypt_key(c->key, (int)c->key_bits, &ks);
+		rv = aes_aws_set_encrypt_key(c->key, (int)c->key_bits, &ks);
 	else
-		rv = aes_hw_set_decrypt_key(c->key, (int)c->key_bits, &ks);
+		rv = aes_aws_set_decrypt_key(c->key, (int)c->key_bits, &ks);
 	if (rv) {
 		/* a context that was never initialised: fail closed */
 		crypto_clear(buf, length);
@@ -58,88 +57,56 @@ cbc_crypt(struct aws_aes_cbc *c, u8 *buf, u32 length, int enc)
 
 	/* whole blocks only; a longer run would be written past |length| */
 	length &= ~(u32)(AES_BLOCKLEN - 1);
-	/* aes_hw_cbc_encrypt advances |iv| in place, so streaming calls chain. */
+	/* |iv| is advanced in place, so streaming calls chain. */
 	if (length)
-		aes_hw_cbc_encrypt(buf, buf, length, &ks, c->iv, enc);
+		aes_aws_cbc_encrypt(buf, buf, length, &ks, c->iv, enc);
 	cipher_wipe(&ks, sizeof(ks));
 }
 
 void
 aes128_cbc_init(struct aes128_ctx *ctx, const u8 *key)
 {
-	if (!aes_aws_usable()) {
-		aes128_cbc_init_soft(ctx, key);
-		return;
-	}
 	cbc_setup((struct aws_aes_cbc *)ctx, key, 128, NULL);
 }
 
 void
 aes128_cbc_init_ctx_iv(struct aes128_ctx *ctx, const u8 *key, const u8 *iv)
 {
-	if (!aes_aws_usable()) {
-		aes128_cbc_init_ctx_iv_soft(ctx, key, iv);
-		return;
-	}
 	cbc_setup((struct aws_aes_cbc *)ctx, key, 128, iv);
 }
 
 void
 aes128_cbc_encrypt(struct aes128_ctx *ctx, u8 *buf, u32 length)
 {
-	if (!aes_aws_usable()) {
-		aes128_cbc_encrypt_soft(ctx, buf, length);
-		return;
-	}
 	cbc_crypt((struct aws_aes_cbc *)ctx, buf, length, 1);
 }
 
 void
 aes128_cbc_decrypt(struct aes128_ctx *ctx, u8 *buf, u32 length)
 {
-	if (!aes_aws_usable()) {
-		aes128_cbc_decrypt_soft(ctx, buf, length);
-		return;
-	}
 	cbc_crypt((struct aws_aes_cbc *)ctx, buf, length, 0);
 }
 
 void
 aes256_cbc_init(struct aes256_ctx *ctx, const u8 *key)
 {
-	if (!aes_aws_usable()) {
-		aes256_cbc_init_soft(ctx, key);
-		return;
-	}
 	cbc_setup((struct aws_aes_cbc *)ctx, key, 256, NULL);
 }
 
 void
 aes256_cbc_init_ctx_iv(struct aes256_ctx *ctx, const u8 *key, const u8 *iv)
 {
-	if (!aes_aws_usable()) {
-		aes256_cbc_init_ctx_iv_soft(ctx, key, iv);
-		return;
-	}
 	cbc_setup((struct aws_aes_cbc *)ctx, key, 256, iv);
 }
 
 void
 aes256_cbc_encrypt(struct aes256_ctx *ctx, u8 *buf, u32 length)
 {
-	if (!aes_aws_usable()) {
-		aes256_cbc_encrypt_soft(ctx, buf, length);
-		return;
-	}
 	cbc_crypt((struct aws_aes_cbc *)ctx, buf, length, 1);
 }
 
 void
 aes256_cbc_decrypt(struct aes256_ctx *ctx, u8 *buf, u32 length)
 {
-	if (!aes_aws_usable()) {
-		aes256_cbc_decrypt_soft(ctx, buf, length);
-		return;
-	}
 	cbc_crypt((struct aws_aes_cbc *)ctx, buf, length, 0);
 }

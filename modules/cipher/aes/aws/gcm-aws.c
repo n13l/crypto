@@ -8,6 +8,9 @@
  * The counter/GHASH/tag sequence mirrors aws-lc crypto/fipsmodule/modes/gcm.c
  * (CRYPTO_ghash_init / CRYPTO_gcm128_setiv / _encrypt_ctr32 / _finish) so the
  * output is byte-identical to a standard GCM implementation.
+ *
+ * On a CPU without the instructions the same code runs over aws-lc's
+ * constant-time C (aes-nohw.c).
  */
 #include <hpc/compiler.h>
 #include <hpc/mem/unaligned.h>
@@ -16,7 +19,6 @@
 #include <crypto/cipher/aes/gcm.h>
 #include <crypto/cipher/wipe.h>
 #include "internal.h"
-#include "soft.h"
 
 #define AES_GCM_TAG_LEN 16
 
@@ -39,11 +41,11 @@ ghash_bytes(u8 Xi[AES_BLOCKLEN], const u128 *Htable, const u8 *p, size_t len)
 	size_t rem = len - full, i;
 
 	if (full)
-		AES_AWS_GHASH_GHASH(Xi, Htable, p, full);
+		aes_aws_ghash(Xi, Htable, p, full);
 	if (rem) {
 		for (i = 0; i < rem; i++)
 			Xi[i] ^= p[full + i];
-		AES_AWS_GHASH_GMULT(Xi, Htable);
+		aes_aws_gmult(Xi, Htable);
 	}
 }
 
@@ -56,7 +58,7 @@ ghash_lengths(u8 Xi[AES_BLOCKLEN], const u128 *Htable, uint64_t a, uint64_t b)
 	put_u64_be(lb, a << 3);
 	put_u64_be(lb + 8, b << 3);
 	xor_block(Xi, Xi, lb);
-	AES_AWS_GHASH_GMULT(Xi, Htable);
+	aes_aws_gmult(Xi, Htable);
 }
 
 /*
@@ -92,17 +94,17 @@ aes_gcm_core(const u8 *key, size_t key_len, const u8 *iv, size_t iv_len,
 	if (!key || (key_len != 16 && key_len != 24 && key_len != 32) ||
 	    !iv || !iv_len)
 		return GCM_AUTH_FAILURE;
-	if (aes_hw_set_encrypt_key(key, (int)(key_len * 8), &ks))
+	if (aes_aws_set_encrypt_key(key, (int)(key_len * 8), &ks))
 		return GCM_AUTH_FAILURE;
 
 	/* Hash subkey H = AES_K(0^128); passed to gcm_init as two BE words.
 	 * The tag consumes it, and so does J0 for an IV that is not 96 bits. */
 	if (tag || iv_len != 12) {
 		memset(H, 0, sizeof(H));
-		aes_hw_encrypt(H, H, &ks);
+		aes_aws_encrypt(H, H, &ks);
 		H64[0] = get_u64_be(H);
 		H64[1] = get_u64_be(H + 8);
-		AES_AWS_GHASH_INIT(Htable, H64);
+		aes_aws_ghash_init(Htable, H64);
 	}
 
 	/* J0 = IV || 0^31 || 1 for a 96-bit IV, GHASH of the IV otherwise
@@ -116,7 +118,7 @@ aes_gcm_core(const u8 *key, size_t key_len, const u8 *iv, size_t iv_len,
 		ghash_lengths(Yi, Htable, 0, iv_len);
 	}
 	if (tag)
-		aes_hw_encrypt(Yi, EK0, &ks);
+		aes_aws_encrypt(Yi, EK0, &ks);
 
 	/* Data starts at J0 + 1; only the low 32 bits count. */
 	ctr = get_u32_be(Yi + 12) + 1;
@@ -136,13 +138,13 @@ aes_gcm_core(const u8 *key, size_t key_len, const u8 *iv, size_t iv_len,
 	}
 
 	if (full) {
-		aes_hw_ctr32_encrypt_blocks(src, dst, full / AES_BLOCKLEN, &ks,
-					    Yi);
+		aes_aws_ctr32_encrypt_blocks(src, dst, full / AES_BLOCKLEN, &ks,
+					     Yi);
 		ctr += (uint32_t)(full / AES_BLOCKLEN);
 		put_u32_be(Yi + 12, ctr);
 	}
 	if (rem) {
-		aes_hw_encrypt(Yi, EKi, &ks);
+		aes_aws_encrypt(Yi, EKi, &ks);
 		for (i = 0; i < rem; i++)
 			dst[full + i] = src[full + i] ^ EKi[i];
 	}
@@ -186,10 +188,6 @@ aes_gcm_encrypt_aad(u8 *output, const u8 *input, int input_length,
 
 	if (input_length < 0)
 		return GCM_AUTH_FAILURE;
-	if (!aes_aws_usable())
-		return aes_gcm_encrypt_aad_soft(output, input, input_length,
-						aad, aad_len, key, key_len,
-						iv, iv_len);
 
 	rv = aes_gcm_core(key, key_len, iv, iv_len, aad, aad_len, input, output,
 			  (size_t)input_length, 1, tag);
@@ -205,16 +203,12 @@ aes_gcm_decrypt_aad(u8 *output, const u8 *input, int input_length,
 		    const size_t iv_len)
 {
 	u8 tag[AES_GCM_TAG_LEN];
-	int ct_len = input_length - AES_GCM_TAG_LEN;
 	unsigned int diff = 0;
-	int i, rv;
+	int ct_len, i, rv;
 
 	if (input_length < AES_GCM_TAG_LEN)
 		return GCM_AUTH_FAILURE;
-	if (!aes_aws_usable())
-		return aes_gcm_decrypt_aad_soft(output, input, input_length,
-						aad, aad_len, key, key_len,
-						iv, iv_len);
+	ct_len = input_length - AES_GCM_TAG_LEN;
 
 	rv = aes_gcm_core(key, key_len, iv, iv_len, aad, aad_len, input, output,
 			  (size_t)ct_len, 0,

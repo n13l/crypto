@@ -62,7 +62,9 @@ modularity and flexibility:
 When everything is built statically, there is no additional cost:
 
 - A single algorithm implementation is selected at configure time.
-- Hot paths use branchless, constant-time access.
+- Hot paths dispatch without branches. (Whether an algorithm is constant-time
+  is a property of its implementation, see
+  [Constant Time](#constant-time).)
 - Algorithms can be inlined directly into the caller, eliminating function call
   overhead entirely.
 - A minimal build may still use regular function calls, but when optimized for
@@ -84,9 +86,11 @@ async callbacks, and concurrent contexts without risking deadlocks, undefined
 behavior, or corrupted state. No internal locks, heap allocations, or
 non-reentrant calls are used in any code path.
 
-The exception is the TLS key log reader (`modules/transform/keylog`). It reads
-files and allocates memory, so it is not async-signal-safe: load it before
-lookups begin, and do not call it from a signal handler.
+The exceptions are the TLS key log reader (`modules/transform/keylog`) and the
+JSON transform (`modules/transform/json`, the vendored yyjson, off by default).
+The key log reader reads files and allocates memory; yyjson allocates every
+document it reads with `malloc()`. Neither is async-signal-safe: load the key
+log before lookups begin, and call neither from a signal handler.
 
 ## Minimal Overhead Interface
 
@@ -103,7 +107,19 @@ performance and introduce potential side-channel vulnerabilities.
   permutations and transforms.
 - Multiple implementation backends: aws-lc verified assembly, OpenSSL
   platform-optimized assembly, and generic C fallback.
-- Architecture selection is handled at build time via Kconfig, not at runtime.
+- The implementation is chosen at build time via Kconfig. With
+  `CONFIG_CC_CPU_ACCEL_RUNTIME` the chosen one also checks the CPU when it runs
+  and uses C, or older instructions, where the ones it wants are missing.
+
+## Constant Time
+
+The assembly backends, the elliptic curves and ML-KEM do not branch on or index
+by secrets. An accelerated AES build stays constant-time on a CPU without AES
+instructions: it falls back to aws-lc's bitsliced C, not to lookup tables.
+
+The generic C AES (`CONFIG_CRYPTO_CIPHER_AES_SEL_GENERIC`), SM4, ARIA, Camellia,
+3DES and RC4 use lookup tables, and so can leak key material to code sharing the
+CPU cache.
 
 ## Cryptographic Hooks
 
@@ -120,9 +136,12 @@ complexities.
 | SHA-3 (Keccak) | Generic C, OpenSSL assembly, aws-lc assembly |
 | SHA-2 (256/512) | Generic C, OpenSSL assembly, aws-lc assembly |
 | SHA-1 | Generic C, OpenSSL assembly, aws-lc assembly |
-| HMAC | Via modules |
-| HKDF | Via modules |
-| PRF | Via modules |
+| MD5, SM3 | Generic C, off by default |
+| HMAC, HKDF, PRF | Over the digests above |
+| AES-128/256 (CBC, GCM, CCM) | Generic C, aws-lc assembly |
+| ChaCha20-Poly1305 | Generic C, aws-lc assembly |
+| SM4 (CBC, GCM, CCM), ARIA and Camellia (CBC, GCM) | Generic C, off by default |
+| 3DES (CBC), RC4 | Generic C, off by default, for reading TLS 1.0/1.1 |
 | ML-KEM-512/768/1024 (FIPS 203) | aws-lc mlkem-native: portable C, x86_64 AVX2, ARMv8 NEON |
 | Key exchange groups | X25519, P-256, P-384 (aws-lc s2n-bignum), curveSM2 (generic C); X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024 hybrids |
 
@@ -139,16 +158,17 @@ complexities.
 ```
 crypto/          core headers and inline hot-path API
 modules/         algorithm implementations (static or dynamic)
-  digest/        SHA-1, SHA-2, SHA-3 implementations
+  cipher/        AES, ChaCha20-Poly1305, SM4, ARIA, Camellia, 3DES, RC4
+  digest/        SHA-1, SHA-2, SHA-3, MD5, SM3 implementations
   hmac/          HMAC constructions
   hkdf/          HKDF key derivation
   prf/           pseudo-random functions
   kem/           key encapsulation (ML-KEM)
   group/         TLS key-exchange groups, ECDHE and ML-KEM hybrids
-  transform/     symmetric transforms
+  transform/     encodings and file formats: HPACK, QPACK, JSON, ASN.1, TLS key log
 arch/            architecture-specific support (x86, arm64, ...)
 hpc/             high-performance computing primitives (compiler, memory, data structures)
-vendor/          third-party sources (aws-lc, OpenSSL, rustls) and their options
+vendor/          third-party sources (aws-lc, OpenSSL, rustls, yyjson) and their options
 tools/           correctness tools, and tests under tools/testing/
 scripts/         build system support scripts
 ```
@@ -157,14 +177,107 @@ scripts/         build system support scripts
 
 When `CONFIG_CRYPTO_VERIFIED=y` (menuconfig: "Crypto options"), only formally
 verified or audited implementations are available for selection, whichever vendor
-they come from. Currently that is the assembly aws-lc provides. This ensures that
-the cryptographic core has been through rigorous formal verification.
+they come from. Currently that is what aws-lc provides: its assembly, much of
+which is formally verified, and for a CPU without AES instructions its
+constant-time C, which is not.
 
 ## Vendor Libraries
 
 How the vendored OpenSSL and rustls are configured and built, and the benchmarks
 that need them, is set under "Vendor options" in menuconfig (`vendor/Kconfig`).
 Which library's code an algorithm uses is chosen with the algorithm itself.
+
+yyjson is the JSON library behind `crypto/json.h`. It has no entry there: it is
+one C file compiled into the JSON transform, and what is built of it — the
+nesting limit, the writer, JSON Pointer, non-standard input and the rest — is
+set with that transform, under "Crypto modules" → "Transforms"
+(`CONFIG_CRYPTO_TRANSFORM_JSON`, off by default).
+
+## ASN.1
+
+`crypto/asn1.h` reads DER the way `crypto/json.h` reads JSON: the schema is
+written out as nested visitors, each one the element it names and a block that
+runs when that element is next.
+
+```c
+err = VISIT_ASN1_DOC(doc, sig, len, {
+        REQUIRE_ASN1_SEQ(doc, seq, {            /* Ecdsa-Sig-Value */
+                REQUIRE_ASN1_BIGNUM(seq, r, rlen, { ... });
+                REQUIRE_ASN1_BIGNUM(seq, s, slen, { ... });
+                ASN1_END(seq);
+        });
+        ASN1_END(doc);
+});
+```
+
+The document is the outermost visitor in both headers, `VISIT_ASN1_DOC` here
+and `VISIT_JSON_DOC` there: nothing is declared before it or released after
+it, and what it is worth is what was wrong with the document, 0 for nothing.
+
+It is a header of inline functions and macros: no callbacks, no allocation, no
+copies, and nothing to link. A `VISIT_ASN1_*` visitor is for a member that may
+be absent, its `REQUIRE_ASN1_*` twin for one that may not; the first thing
+wrong with a document is kept, and is the value of its visitor. Only DER is
+read. BER's other ways of writing the same value are refused, not tolerated.
+
+What is too large to inline — `asn1_check()` for a whole document, times, and
+OIDs and elements as text — is the transform module
+(`CONFIG_CRYPTO_TRANSFORM_ASN1`, off by default, about 5 KB, no libc).
+`tools/testing/perf/asn1` times the visitors against a callback walk of the
+same certificate.
+
+## Testing What Is Logged
+
+Both headers can trace what their visitors take
+(`CONFIG_CRYPTO_TRANSFORM_JSON_TRACE`, `CONFIG_CRYPTO_TRANSFORM_ASN1_TRACE`),
+through `debug1()` of `hpc/log.h`. What is logged is tested like anything
+else. `tools/testing/selftests/units/log-capture.h` is the other end of the
+log macros for a unit test: the test hands it a buffer when it starts, every
+message from `error()` down to `trace4()` and the hex dumps beside them is a
+line in that buffer, and the test compares it event by event.
+
+```c
+static char logged[1024];
+
+log_capture(logged, sizeof(logged));
+REQUIRE_ASN1_SEQ(doc, seq, {
+        assert_logged(TRACED("asn1 SEQUENCE(29)\n"));
+        REQUIRE_ASN1_OID(seq, oid, size, { });
+        assert_logged(TRACED("asn1 OBJECT IDENTIFIER(3) 2.5.4.3\n"));
+});
+log_release();
+```
+
+`assert_logged()` wants the text to the byte and empties the buffer for the
+next event; a line the buffer had no room for fails it instead of going
+missing. `log_capture_caps()` puts the level and the function in front of each
+line (`debug1: visit_null: asn1 NULL(0)`), and `log_verbose` and `log_silent`
+gate what arrives exactly as they do in a program. `LOGGED()` is the expected
+text in a build that logs and `""` in one without `CONFIG_LOGGING`, so the
+same test shows that such a build says nothing; `TRACED()` above is the ASN.1
+test's own, the same for a build whose visitors do not trace. `test_log` is
+the header's own test.
+
+## Comparing With Other Libraries
+
+`tools/testing/perf/compare/run.sh` times `crypto/json.h` and `crypto/asn1.h`
+against the libraries a program would otherwise use: yyjson, jansson and
+simdjson for JSON, OpenSSL and AWS-LC's CBS for DER. It builds from whichever
+of them the machine has and leaves the rest out, so it is not part of
+`make`.
+
+```
+tools/testing/perf/compare/run.sh                 # both, as O=obj is configured
+CPU=2 SIMDJSON_DIR=~/simdjson/singleheader tools/testing/perf/compare/run.sh json
+tools/testing/perf/compare/run.sh asn1 -o cert chain.der
+tools/testing/perf/compare/run.sh --help
+```
+
+Every contestant returns a checksum of what it read, and all that answer the
+same question over the same document have to agree: a run in which one does
+not exits non-zero. The JSON tables also carry a prototype of a simdjson
+backend for `crypto/json.h` (`json-tape.h`), in the shapes such a backend could
+take.
 
 ## Cleansing Sensitive Data
 
@@ -183,7 +296,7 @@ Plaintext that fails authentication is cleared either way.
 ```
 git clone git@github.com:n13l/crypto.git
 cd crypto/
-./bootstrap.sh          # init submodules (kbuild, hpc, openssl, aws-lc, rustls, bats)
+./bootstrap.sh          # init submodules (kbuild, hpc, openssl, aws-lc, rustls, yyjson, bats)
 make menuconfig         # or: make defconfig
 make -j$(nproc)
 make check
@@ -192,7 +305,8 @@ make check
 `bootstrap.sh` initializes what a standalone build needs: `vendor/kbuild` (the
 build system — `scripts/`, `arch/` and `os/` are committed symlinks into it),
 `vendor/hpc` (the shared runtime, reached through the `hpc/` symlink), the
-OpenSSL and aws-lc sources the default backends build against, rustls for the
-TLS benchmark, and the bats framework for `make check`.
+OpenSSL and aws-lc sources the default backends build against, yyjson for the
+JSON transform and its unit test, rustls for the TLS benchmark, and the bats
+framework for `make check`.
 
 ![Demo](.github/assets/demo.gif)

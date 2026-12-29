@@ -17,7 +17,8 @@
 #if defined(__linux__)
 #include <sys/random.h>
 #endif
-#include <stdio.h>
+#include <fcntl.h>
+#include <unistd.h>
 
 static inline int
 group_random(u8 *out, unsigned int len)
@@ -39,14 +40,26 @@ group_random(u8 *out, unsigned int len)
 		return 0;
 #endif
 	{
-		FILE *f = fopen("/dev/urandom", "rb");
-		int ok;
+		/* not stdio: this has to be async-signal-safe */
+		unsigned int got = 0;
+		int fd;
 
-		if (!f)
+		do
+			fd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
+		while (fd < 0 && errno == EINTR);
+		if (fd < 0)
 			return -1;
-		ok = fread(out, 1, len, f) == len;
-		fclose(f);
-		return ok ? 0 : -1;
+		while (got < len) {
+			ssize_t n = read(fd, out + got, len - got);
+
+			if (n < 0 && errno == EINTR)
+				continue;
+			if (n <= 0)
+				break;
+			got += (unsigned int)n;
+		}
+		close(fd);
+		return got == len ? 0 : -1;
 	}
 }
 

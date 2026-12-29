@@ -307,6 +307,37 @@ test_huge_update(void **state)
 	munmap(zero, size);
 }
 
+/*
+ * An algorithm the build does not have, or one there is no such thing as, is
+ * reported at every step and never answered with an unwritten buffer.
+ */
+static void
+test_unavailable(void **state)
+{
+	const struct vector *v;
+	unsigned int algo;
+
+	(void)state;
+	for (v = vectors; v->algo; v++)
+		assert_true(digest_available(v->algo));
+	for (algo = 0; algo < 40; algo++) {
+		struct digest d;
+		u8 got[64], same[64];
+		int want = digest_available(algo) ? 0 : -1;
+
+		memset(&d, 0, sizeof(d));
+		memset(got, 0x55, sizeof(got));
+		memset(same, 0x55, sizeof(same));
+		assert_int_equal(digest_init(&d, algo), want);
+		assert_int_equal(digest_update(&d, message, 3), want);
+		assert_int_equal(digest_final(&d, got), want);
+		if (want)
+			assert_memory_equal(got, same, sizeof(got));
+	}
+	assert_false(digest_available(0));
+	assert_false(digest_available(39));
+}
+
 static void
 test_memzero(void **state)
 {
@@ -338,6 +369,7 @@ main(void)
 		cmocka_unit_test(test_alignment),
 		cmocka_unit_test(test_length_over_32_bits),
 		cmocka_unit_test(test_huge_update),
+		cmocka_unit_test(test_unavailable),
 		cmocka_unit_test(test_memzero),
 	};
 

@@ -1,0 +1,9 @@
+# ASN.1 in DER: the out-of-line half of <crypto/asn1.h>.
+#
+# The reader itself is that header and builds nothing. This is what it does
+# not inline: the whole-document check, the calendar behind the two time
+# types, and the text of an OID and of an element for tracing.
+#
+# Built in only, like the transforms beside it: it is reached by a direct
+# call, so there is nothing for the module dispatcher to register.
+obj-$(CONFIG_CRYPTO_TRANSFORM_ASN1) += asn1.o

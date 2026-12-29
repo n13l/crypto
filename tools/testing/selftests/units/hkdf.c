@@ -39,6 +39,11 @@ static const u8 info[] _unused = "info";
 	fn##_extract(prk, sizeof(prk), salt, 4, ikm, sizeof(ikm)); \
 	assert_memory_equal(prk, prk_##fn, size); \
 	assert_int_equal(prk[size], 0xa5); \
+	\
+	/* over the PRK itself, and more than one block of it */ \
+	memcpy(got, prk, size); \
+	assert_int_equal(fn##_expand(got, sizeof(got), got, size, info, 4), 0); \
+	assert_memory_equal(got, want_##fn, sizeof(got)); \
 } while (0)
 
 #ifdef CONFIG_CRYPTO_HKDF_SHA1

@@ -81,6 +81,8 @@ crypto_x86_cpuid_setup(void)
 
 	if (!ymm_enabled) {
 		OPENSSL_ia32cap_P[1] &= ~(1u << 28); /* AVX  (leaf1 ECX) */
+		OPENSSL_ia32cap_P[1] &= ~(1u << 12); /* FMA  (leaf1 ECX) */
+		OPENSSL_ia32cap_P[1] &= ~(1u << 11); /* XOP  (from above) */
 		OPENSSL_ia32cap_P[2] &= ~(1u << 5);  /* AVX2 (leaf7 EBX) */
 	}
 }

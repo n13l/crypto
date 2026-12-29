@@ -45,11 +45,7 @@
  * built-in.h alike, because a size build compiles the two separately */
 #include "decl.h"
 
-/*
- * Little-endian access a byte at a time. get_u32_le() of <hpc/mem/unaligned.h>
- * dereferences a u32 *, which is undefined on a u8 buffer and miscompiles
- * HMAC-MD5 where the caller is built without -fno-strict-aliasing.
- */
+/* Little-endian access a byte at a time, whatever the host's byte order. */
 static inline u32
 md5_load_le32(const u8 *p)
 {

@@ -36,7 +36,9 @@ config CRYPTO_VERIFIED
 	  SHA-2 and SHA-3, with HMAC, PRF and HKDF following whichever digest
 	  is selected. AES, ChaCha20-Poly1305, the groups and the transforms
 	  have no OpenSSL variant to select and are aws-lc whatever this is
-	  set to. So for the common suites (AES-GCM, ChaCha20-Poly1305,
+	  set to. For AES that is the assembly, and on a CPU without the AES
+	  instructions aws-lc's constant-time C, which is not itself formally
+	  verified. So for the common suites (AES-GCM, ChaCha20-Poly1305,
 	  X25519 and the NIST curves, SHA-2) the restriction is not felt at
 	  all.
 

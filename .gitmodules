@@ -25,3 +25,6 @@
 [submodule "vendor/bats-support"]
 	path = vendor/bats-support
 	url = git@github.com:n13l/bats-support.git
+[submodule "vendor/yyjson"]
+	path = vendor/yyjson
+	url = git@github.com:n13l/yyjson.git

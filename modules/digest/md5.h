@@ -27,11 +27,10 @@ struct md5 {
 #endif
 
 /*
- * ...and the operations on it. Every caller of these is behind a
- * HAVE_DIGEST_MD5_BUILT_IN or a CONFIG_CRYPTO_MD5 of its own, so nothing reads
- * what they leave behind; they exist so that a call site does not need an
- * #ifdef to compile, which is the arrangement modules/digest/sha1.h uses for
- * the same reason.
+ * ...and the operations on it. They do nothing, and exist so that a call site
+ * does not need an #ifdef to compile. digest_init() refuses the algorithm in
+ * such a build; a caller of the arch_md5_* names themselves has to be behind a
+ * HAVE_DIGEST_MD5_BUILT_IN or a CONFIG_CRYPTO_MD5 of its own.
  */
 #ifndef __CRYPTO_ARCH_MD5_H__
 #define __CRYPTO_ARCH_MD5_H__

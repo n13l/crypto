@@ -42,7 +42,7 @@
  * Output for "123456789"     : 31C3
  */
 
-#include <sys/compiler.h>
+#include <hpc/compiler.h>
 #include <stdint.h>
 
 static const u16 crc16tab[256]= {

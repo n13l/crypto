@@ -33,11 +33,13 @@
  * an accelerated (aws-lc) or portable implementation when a private key is
  * available.
  *
- * Two backends implement this interface, selected in Kconfig exactly like the
- * cipher backends:
- *   modules/group/generic  portable, identification-only (no keygen/derive)
- *   modules/group/aws      aws-lc accelerated keygen/derive for the classical
- *                          ECDHE groups (X25519, secp256r1/384r1/521r1)
+ * Each group with key exchange has a directory of its own and picks its
+ * implementation in Kconfig like the ciphers do:
+ *   modules/group/meta      identification only (no keygen/derive), for every
+ *                           group none of the others provides
+ *   modules/group/x25519, secp256r1, secp384r1, sm2
+ *                           generic C, or aws-lc's s2n-bignum under aws/
+ *   modules/group/hybrid    those with ML-KEM
  *
  * Group identifiers are the IANA "TLS Supported Groups" code points:
  * https://www.iana.org/assignments/tls-parameters/tls-parameters.xhtml
@@ -70,7 +72,7 @@ enum group_id {
 	GROUP_FFDHE2048            = 0x0100,
 	GROUP_FFDHE3072            = 0x0101,
 	GROUP_FFDHE4096            = 0x0102,
-	/* Post-quantum hybrids (RFC 9370 / drafts) */
+	/* Post-quantum hybrids (draft-ietf-tls-ecdhe-mlkem) */
 	GROUP_X25519MLKEM768       = 0x11ec,
 	GROUP_SECP256R1MLKEM768    = 0x11eb,
 	GROUP_SECP384R1MLKEM1024   = 0x11ed,

@@ -112,21 +112,22 @@ hkdf_sm3_expand(u8 *okm, unsigned int okm_len,
 	if (okm_len > 255 * SM3_DIGEST_SIZE)
 		return -1;
 
+	/* before the first write to |okm|, which may be |prk| */
+	memset(k, 0, SM3_BLOCK_SIZE);
+	if (prk_len > SM3_BLOCK_SIZE) {
+		arch_sm3_init(&ctx);
+		arch_sm3_update(&ctx, prk, prk_len);
+		arch_sm3_final(&ctx, k);
+	} else {
+		memcpy(k, prk, prk_len);
+	}
+
+	for (j = 0; j < SM3_BLOCK_SIZE; j++)
+		k[j] ^= 0x36;
+
 	for (i = 1; i <= n; i++) {
 		u8 c = (u8)i;
 		u8 inner[SM3_DIGEST_SIZE];
-
-		memset(k, 0, SM3_BLOCK_SIZE);
-		if (prk_len > SM3_BLOCK_SIZE) {
-			arch_sm3_init(&ctx);
-			arch_sm3_update(&ctx, prk, prk_len);
-			arch_sm3_final(&ctx, k);
-		} else {
-			memcpy(k, prk, prk_len);
-		}
-
-		for (j = 0; j < SM3_BLOCK_SIZE; j++)
-			k[j] ^= 0x36;
 
 		arch_sm3_init(&ctx);
 		arch_sm3_update(&ctx, k, SM3_BLOCK_SIZE);
@@ -144,6 +145,10 @@ hkdf_sm3_expand(u8 *okm, unsigned int okm_len,
 		arch_sm3_update(&ctx, k, SM3_BLOCK_SIZE);
 		arch_sm3_update(&ctx, inner, SM3_DIGEST_SIZE);
 		arch_sm3_final(&ctx, t);
+
+		/* back to the inner pad for the next block */
+		for (j = 0; j < SM3_BLOCK_SIZE; j++)
+			k[j] ^= 0x36 ^ 0x5c;
 
 		todo = okm_len - done;
 		if (todo > SM3_DIGEST_SIZE)

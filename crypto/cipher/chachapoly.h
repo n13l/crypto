@@ -32,7 +32,7 @@
 #define CHACHAPOLY_INVALID_MAC  -1
 /* a key that is not 128 or 256 bits, or a context that was never given one */
 #define CHACHAPOLY_BAD_KEY      -2
-/* a negative length, or a tag longer than there is; nothing was written */
+/* a negative length, or a tag length other than 16; nothing was written */
 #define CHACHAPOLY_BAD_LEN      -3
 
 struct chachapoly_ctx {
@@ -72,17 +72,28 @@ int chachapoly_init(struct chachapoly_ctx *ctx, const void *key, int key_len);
  * \param input plaintext/ciphertext input
  * \param input_len input length in bytes;
  * \param output plaintext/ciphertext output
- * \param tag tag output
- * \param tag_len tag length in bytes (0-16);
-          if 0, authentification is skipped
+ * \param tag the tag: written when encrypting, checked when decrypting
+ * \param tag_len tag length in bytes, which has to be 16: the caller says what
+ *        it has room for or was given, and anything else is refused. A
+ *        shorter tag would be a weaker check that still reports success; for
+ *        no check at all there is chachapoly_crypt_unauthenticated()
  * \param encrypt decrypt if 0, else encrypt
  * \return CHACHAPOLY_OK if no error, CHACHAPOLY_INVALID_MAC if auth
- *         failed when decrypting, CHACHAPOLY_BAD_KEY or CHACHAPOLY_BAD_LEN
+ *         failed when decrypting (|output| holds no plaintext then),
+ *         CHACHAPOLY_BAD_KEY or CHACHAPOLY_BAD_LEN
  *         if the call was refused
  */
 int chachapoly_crypt(struct chachapoly_ctx *ctx, const void *nonce,
         const void *ad, int ad_len, void *input, int input_len,
         void *output, void *tag, int tag_len, int encrypt);
+
+/**
+ * The keystream of chachapoly_crypt() without the authenticator, in either
+ * direction: for a caller that has the ciphertext but no tag to hold it to.
+ * What it returns may have been altered by anyone.
+ */
+int chachapoly_crypt_unauthenticated(struct chachapoly_ctx *ctx,
+        const void *nonce, const void *input, int input_len, void *output);
 
 /**
  * Encrypt or decrypt with Chacha20-Poly1305 for short messages.

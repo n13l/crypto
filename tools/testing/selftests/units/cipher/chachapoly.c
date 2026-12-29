@@ -226,9 +226,9 @@ test_128_bit_key(void **state)
 }
 
 /*
- * tag_len 0 says "no authenticator": decrypt and hand back the plaintext
- * without checking anything. It is the other way out of a fused dispatch, and
- * it still has to produce the same keystream as the authenticated call.
+ * No authenticator: decrypt and hand back the plaintext without checking
+ * anything. It is the other way out of a fused dispatch, and it still has to
+ * produce the same keystream as the authenticated call.
  */
 static void
 test_unauthenticated(void **state)
@@ -249,11 +249,23 @@ test_unauthenticated(void **state)
 			 CHACHAPOLY_OK);
 
 	assert_int_equal(chachapoly_init(&ctx, rfc_key, 256), CHACHAPOLY_OK);
-	assert_int_equal(chachapoly_crypt(&ctx, rfc_nonce, rfc_ad,
-					  (int)sizeof(rfc_ad), ct, (int)n, back,
-					  NULL, 0, 0),
+	assert_int_equal(chachapoly_crypt_unauthenticated(&ctx, rfc_nonce, ct,
+							  (int)n, back),
 			 CHACHAPOLY_OK);
 	assert_memory_equal(back, pt, n);
+	assert_int_equal(chachapoly_crypt_unauthenticated(&ctx, rfc_nonce, pt,
+							  (int)n, back),
+			 CHACHAPOLY_OK);
+	assert_memory_equal(back, ct, n);
+
+	assert_int_equal(chachapoly_crypt_unauthenticated(&ctx, rfc_nonce, ct,
+							  -1, back),
+			 CHACHAPOLY_BAD_LEN);
+	memset(&ctx, 0, sizeof(ctx));
+	assert_int_equal(chachapoly_crypt_unauthenticated(&ctx, rfc_nonce, ct,
+							  (int)n, back),
+			 CHACHAPOLY_BAD_KEY);
+	assert_memory_equal(back, ct, n);
 }
 
 /*
@@ -371,39 +383,49 @@ test_bad_lengths(void **state)
 	assert_memory_equal(out, same, sizeof(out));
 }
 
-/* every tag length up to 16 is a prefix of the whole tag, and is checked */
+/*
+ * Only the whole tag will do, in either direction. A shorter one is guessed in
+ * 2^(8n) tries and none at all accepts everything, both reporting success.
+ */
 static void
 test_short_tags(void **state)
 {
 	static const crypt_fn fns[] = { chachapoly_crypt,
 					chachapoly_crypt_short };
 	struct chachapoly_ctx ctx;
-	u8 pt[32], ct[32], back[32], whole[16], tag[17];
+	u8 pt[32], ct[32], back[32], whole[16], tag[16], same[32];
 	unsigned int f;
 	int n;
 
 	(void)state;
 	memset(pt, 'p', sizeof(pt));
+	memset(same, 0x55, sizeof(same));
 	assert_int_equal(chachapoly_init(&ctx, rfc_key, 256), CHACHAPOLY_OK);
 	for (f = 0; f < 2; f++) {
 		assert_int_equal(fns[f](&ctx, rfc_nonce, rfc_ad, 12, pt, 32, ct,
 					whole, 16, 1), CHACHAPOLY_OK);
-		for (n = 1; n <= 16; n++) {
+		for (n = 0; n < 16; n++) {
 			memset(tag, 0x55, sizeof(tag));
+			memset(back, 0x55, sizeof(back));
 			assert_int_equal(fns[f](&ctx, rfc_nonce, rfc_ad, 12, pt,
-						32, ct, tag, n, 1),
-					 CHACHAPOLY_OK);
-			assert_memory_equal(tag, whole, n);
-			assert_int_equal(tag[n], 0x55);
+						32, back, tag, n, 1),
+					 CHACHAPOLY_BAD_LEN);
 			assert_int_equal(fns[f](&ctx, rfc_nonce, rfc_ad, 12, ct,
-						32, back, tag, n, 0),
-					 CHACHAPOLY_OK);
-			assert_memory_equal(back, pt, 32);
-			tag[n - 1] ^= 1;
+						32, back, whole, n, 0),
+					 CHACHAPOLY_BAD_LEN);
+			assert_memory_equal(back, same, sizeof(back));
+			assert_memory_equal(tag, same, sizeof(tag));
+		}
+		for (n = 0; n < 16; n++) {
+			memcpy(tag, whole, sizeof(tag));
+			tag[n] ^= 1;
 			assert_int_equal(fns[f](&ctx, rfc_nonce, rfc_ad, 12, ct,
-						32, back, tag, n, 0),
+						32, back, tag, 16, 0),
 					 EXPECT_ON_TAMPER);
 		}
+		assert_int_equal(fns[f](&ctx, rfc_nonce, rfc_ad, 12, ct, 32,
+					back, whole, 16, 0), CHACHAPOLY_OK);
+		assert_memory_equal(back, pt, 32);
 	}
 }
 

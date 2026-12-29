@@ -5,22 +5,21 @@
 # runtime accel).
 AES_AWS := $(srctree)/$(CRYPTO_DIR)/modules/cipher/aes/aws
 AES_CCM := $(srctree)/$(CRYPTO_DIR)/modules/cipher/ccm
-AES_GEN := $(srctree)/$(CRYPTO_DIR)/modules/cipher/aes
-
-# the portable AES under other names, for a CPU without the instructions
-AES_AWS_SOFT := soft-cbc128.o soft-cbc256.o soft-gcm.o soft-ccm.o
 
 obj-$(CONFIG_CRYPTO_CIPHER_AES_AWS_ARMV8) += aes-cbc.o gcm-aws.o ccm.o \
 	aesv8-armx.o ghashv8-armx.o aes-aws-armcap.o \
-	$(AES_AWS_SOFT)
+	aes-nohw.o
 obj-$(CONFIG_CRYPTO_CIPHER_AES_DYN_AWS_ARMV8) += cipher-aes-aws-armv8.o
 cipher-aes-aws-armv8-objs := module.o aes-cbc.o gcm-aws.o ccm.o \
 	aesv8-armx.o ghashv8-armx.o aes-aws-armcap.o \
-	$(AES_AWS_SOFT)
+	aes-nohw.o
 
 $(obj)/aes-cbc.o: $(AES_AWS)/aes-cbc.c FORCE
 	$(call if_changed_rule,cc_o_c)
 $(obj)/gcm-aws.o: $(AES_AWS)/gcm-aws.c FORCE
+	$(call if_changed_rule,cc_o_c)
+# the constant-time C a CPU without the instructions runs
+$(obj)/aes-nohw.o: $(AES_AWS)/aes-nohw.c FORCE
 	$(call if_changed_rule,cc_o_c)
 $(obj)/ccm.o: $(AES_CCM)/ccm.c FORCE
 	$(call if_changed_rule,cc_o_c)
@@ -28,24 +27,12 @@ $(obj)/aes-aws-armcap.o: $(srctree)/$(CRYPTO_DIR)/modules/cpu/arm/ossl/cap.c FOR
 	$(call if_changed_rule,cc_o_c)
 
 CFLAGS_aes-cbc.o := -I$(AES_AWS)
-CFLAGS_ccm.o := -I$(AES_AWS) -DCCM_SOFT_FALLBACK
+CFLAGS_aes-nohw.o := -I$(AES_AWS) -I$(srctree)/vendor/aws-lc/include \
+	-I$(srctree)/vendor/aws-lc/crypto/fipsmodule
+CFLAGS_ccm.o := -I$(AES_AWS)
 CFLAGS_gcm-aws.o := -I$(AES_AWS) \
 	-DAES_AWS_GHASH_INIT=gcm_init_v8 \
 	-DAES_AWS_GHASH_GMULT=gcm_gmult_v8 \
 	-DAES_AWS_GHASH_GHASH=gcm_ghash_v8
 AFLAGS_aesv8-armx.o := -I$(srctree)/vendor/aws-lc/include
 AFLAGS_ghashv8-armx.o := -I$(srctree)/vendor/aws-lc/include
-
-$(obj)/soft-cbc128.o: $(AES_GEN)/cbc128.c FORCE
-	$(call if_changed_rule,cc_o_c)
-$(obj)/soft-cbc256.o: $(AES_GEN)/cbc256.c FORCE
-	$(call if_changed_rule,cc_o_c)
-$(obj)/soft-gcm.o: $(AES_GEN)/gcm.c FORCE
-	$(call if_changed_rule,cc_o_c)
-$(obj)/soft-ccm.o: $(AES_CCM)/ccm.c FORCE
-	$(call if_changed_rule,cc_o_c)
-
-CFLAGS_soft-cbc128.o := -include $(AES_AWS)/soft-names.h
-CFLAGS_soft-cbc256.o := -include $(AES_AWS)/soft-names.h
-CFLAGS_soft-gcm.o := -include $(AES_AWS)/soft-names.h
-CFLAGS_soft-ccm.o := -include $(AES_AWS)/soft-names.h -I$(AES_GEN)

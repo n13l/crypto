@@ -31,7 +31,7 @@ load_le32(const uint8_t *p)
 }
 
 #if defined(__x86_64__)
-extern unsigned int OPENSSL_ia32cap_P[4];
+extern unsigned int OPENSSL_ia32cap_P[8];
 
 static int have_avx2(void)
 {

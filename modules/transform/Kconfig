@@ -173,4 +173,275 @@ config CRYPTO_TRANSFORM_QPACK_FIELD_MAX
 	  It sizes the per-worker staging (struct qpack_scratch), four times
 	  this many bytes, once per thread of control.
 
+config CRYPTO_TRANSFORM_JSON
+	bool "JSON documents (RFC 8259), yyjson"
+	depends on CC_CLIB
+	default n
+	help
+	  JSON: the format keys, tokens and test vectors travel in — JWK and
+	  the rest of JOSE, ACVP, Wycheproof. This builds the vendored yyjson
+	  (vendor/yyjson, a submodule: bootstrap.sh checks it out) into the
+	  module archive, and it is what <crypto/json.h> stands on: with this
+	  set, that header takes yyjson as its backend by itself.
+
+	  yyjson reads a whole document into an immutable tree in one pass and
+	  hands back pointers into it. The memory is two blocks from malloc():
+	  a copy of the text, and an array of sixteen-byte values that starts
+	  at an estimate taken from the length of the text and grows by half
+	  when the document turns out denser than that. A value takes at least
+	  two bytes to write down, so what a document costs is bounded by how
+	  long it is and not by what it says. The reader does not recurse
+	  either — an open container records where its parent is — so nesting
+	  costs it nothing; the depth option below is for whoever walks the
+	  tree afterwards.
+
+	  It needs the C library for that malloc(), which is why it is not
+	  offered without one. yyjson can be built freestanding, with an
+	  allocator handed to each call; nothing here does that yet. The
+	  malloc() also makes this, with the key log above, the part of the
+	  tree that is not async-signal-safe: not for a signal handler.
+
+	  Reading only, unless the options below say otherwise: every one of
+	  them is a part of yyjson that is compiled out until it is asked for,
+	  and the reader alone is about 93 KB of text (arm64, -O3) against
+	  243 KB for the lot. modules/transform/json.h is where they become
+	  yyjson's own macros, and it has to be the header a caller includes,
+	  since yyjson.h declares only what the library was built with.
+
+	  Nothing in this tree calls it. Enable it with whatever does.
+
+	  If unsure, say N.
+
+config CRYPTO_TRANSFORM_JSON_DEPTH
+	int "(JSON) deepest nesting of arrays and objects, 0 for no limit"
+	range 0 65535
+	default 64
+	depends on CRYPTO_TRANSFORM_JSON
+	help
+	  How many arrays and objects may be open at once. A document nested
+	  exactly this deep is read; one level deeper is refused whole, with
+	  YYJSON_READ_ERROR_DEPTH, and <crypto/json.h> reports it like any
+	  other document that did not parse. The same ceiling applies to the
+	  writer when that is built.
+
+	  The reader does not need it: it does not recurse, and a document of
+	  nothing but '[' costs it what any other document of that length
+	  does. The limit is for the code that receives the tree and walks it
+	  with a function calling itself, where the depth of the peer's
+	  document becomes the depth of this process's stack.
+
+	  The default is generous for what JSON is used for here — a JWK set
+	  is four or five deep, an ACVP vector file six or seven — and small
+	  enough that a recursive walk of the deepest document accepted is
+	  still an ordinary amount of stack. 0 compiles the check out, which
+	  is what yyjson does when it is not told otherwise.
+
+config CRYPTO_TRANSFORM_JSON_NON_STANDARD
+	bool "(JSON) reader and writer flags for non-standard JSON"
+	default n
+	depends on CRYPTO_TRANSFORM_JSON
+	help
+	  Compile in what the YYJSON_READ_ALLOW_* and YYJSON_WRITE_ALLOW_*
+	  flags ask for: comments, trailing commas, NaN and Infinity, a byte
+	  order mark, invalid Unicode passed through, and the JSON5 additions
+	  (single quotes, unquoted keys, hexadecimal numbers). About 25 KB.
+
+	  Without it those flags are accepted and do nothing: what they would
+	  let through stays refused whatever a caller passes. With it they
+	  work for the caller that passes them, and only for that one:
+	  <crypto/json.h> reads with no flags and stays strict either way.
+
+	  Two parsers that disagree about what a document says is how a
+	  signature ends up covering one thing and a program acting on
+	  another, and every extension here is such a disagreement with a
+	  strict peer. Enable it for configuration files a person edits, not
+	  for anything that is verified or that came off the network.
+
+	  If unsure, say N.
+
+config CRYPTO_TRANSFORM_JSON_INCR
+	bool "(JSON) incremental reader"
+	default n
+	depends on CRYPTO_TRANSFORM_JSON
+	help
+	  yyjson_incr_new(), yyjson_incr_read() and yyjson_incr_free(): read a
+	  document whose text arrives in pieces, resuming where the last call
+	  ran out instead of parsing from the top each time. About 33 KB.
+
+	  It is given the buffer the whole document will arrive in, so the
+	  length has to be known up front, and it reads standard JSON only,
+	  whatever the option above says.
+
+	  If unsure, say N.
+
+config CRYPTO_TRANSFORM_JSON_WRITER
+	bool "(JSON) writer"
+	default n
+	depends on CRYPTO_TRANSFORM_JSON
+	help
+	  The functions with "write" in their name: serialize a document or a
+	  value, mutable or not, to a string or into a caller's buffer. About
+	  57 KB, the largest part after the reader.
+
+	  The mutable document API (yyjson_mut_*) is built regardless and
+	  costs nothing until it is called; this is the step that turns one
+	  into text. Without it a tree can be built and changed, not written.
+
+	  If unsure, say N.
+
+config CRYPTO_TRANSFORM_JSON_UTILS
+	bool "(JSON) JSON Pointer, JSON Patch, JSON Merge Patch"
+	default n
+	depends on CRYPTO_TRANSFORM_JSON
+	help
+	  The functions with "ptr" or "patch" in their name: RFC 6901
+	  pointers ("/keys/0/kty") to reach into a document, and RFC 6902 and
+	  RFC 7386 patches, which give back a patched copy. About 21 KB.
+
+	  If unsure, say N.
+
+config CRYPTO_TRANSFORM_JSON_FILE
+	bool "(JSON) read and write files"
+	default n
+	depends on CRYPTO_TRANSFORM_JSON
+	help
+	  yyjson_read_file() and yyjson_read_fp(), and with the writer their
+	  counterparts: a document by path or by FILE *, through stdio. A few
+	  KB.
+
+	  Off, the library opens nothing, and its input is the bytes a caller
+	  already holds and has already bounded. On, yyjson_read_file() reads
+	  whatever the path names to its end, so the size of the file is the
+	  size of the allocation.
+
+	  If unsure, say N.
+
+config CRYPTO_TRANSFORM_JSON_FAST_FP
+	bool "(JSON) yyjson's own floating-point conversion"
+	default y
+	depends on CRYPTO_TRANSFORM_JSON
+	help
+	  Read and write numbers with a fraction or an exponent using yyjson's
+	  own conversion. It is the fast path, and it is 42 KB of the reader's
+	  93.
+
+	  Without it yyjson calls strtod() and snprintf() instead. Those are
+	  slower and they follow the process locale: yyjson tries '.' and then
+	  ',' as the decimal point, which another thread changing the locale
+	  between the two attempts defeats.
+
+	  Integers that fit in 64 bits are read the same either way. Say N to
+	  save the space where no document carries a real number, or none that
+	  matters.
+
+	  If unsure, say Y.
+
+config CRYPTO_TRANSFORM_JSON_TRACE
+	bool "(JSON) log the keys <crypto/json.h> visits"
+	default n
+	depends on CRYPTO_TRANSFORM_JSON && LOGGING
+	help
+	  Make every VISIT_JSON*() that finds its key say so through debug1():
+	  the key, the type of the value, its text if it is a string, and for
+	  an object each of its members by name and type. Seen at verbosity 1
+	  and above.
+
+	  It is for working out why a document is not being read the way its
+	  author meant, and it writes what it reads: a build with this set
+	  puts the strings of every visited document into the log, key
+	  material included. Not for a build that handles real ones.
+
+	  debug1() is hpc's (hpc/log.h), so a program built with this has to
+	  link hpc's log runtime, as a tree that builds hpc does. This package
+	  on its own builds none.
+
+	  If unsure, say N.
+
+config CRYPTO_TRANSFORM_ASN1
+	bool "ASN.1 in DER (X.690): document check, time, OID text"
+	default n
+	help
+	  ASN.1 as DER writes it: certificates, keys, signatures.
+
+	  Reading it needs no option. <crypto/asn1.h> is a header of static
+	  inlines, the visitors of <crypto/json.h> over a cursor of two
+	  pointers, and a program that includes it has the reader whether
+	  this is set or not. Nothing is built, allocated or copied there,
+	  and a visitor is a byte compared with a constant, a length and a
+	  bounds test, with no call in it.
+
+	  What this builds is the part that header does not inline, about
+	  5 KB of text (arm64, -O2) in the module archive:
+
+	    asn1_check()     a whole document against DER, every level of
+	                     it, before anything acts on any of it
+	    asn1_time()      UTCTime and GeneralizedTime as seconds since
+	                     1970, which is what VISIT_ASN1_TIME() calls
+	    asn1_oid_text()  an OBJECT IDENTIFIER as dotted decimal
+	    asn1_describe()  one element as a line of text
+
+	  None of it allocates, keeps state or needs a C library, so unlike
+	  the JSON above it is as fit for a signal handler as the rest of the
+	  tree.
+
+	  DER only, with this or without: lengths definite and in their
+	  shortest form, tag numbers up to 30. BER writes the same value in
+	  other ways, and there is no option to read them, for the reason the
+	  JSON option for non-standard input says N: two parsers that take
+	  different bytes for the same document is how a signature comes to
+	  cover one thing and a program to act on another.
+
+	  Nothing in this tree calls it yet. tools/testing/perf/asn1 is the
+	  visitors timed over a certificate, beside the same fields read
+	  through a callback and beside asn1_check().
+
+	  If unsure, say N.
+
+config CRYPTO_TRANSFORM_ASN1_DEPTH
+	int "(ASN.1) deepest nesting asn1_check() follows"
+	range 1 4096
+	default 32
+	depends on CRYPTO_TRANSFORM_ASN1
+	help
+	  How many constructed elements may be open at once in a document
+	  asn1_check() accepts. One nested exactly this deep passes; one
+	  level deeper is refused whole, with ASN1_E_DEPTH.
+
+	  asn1_check() does not recurse. It keeps where each open element
+	  ends, a pointer apiece, in an array on its stack, and this is the
+	  size of that array: the default is 256 bytes of it.
+
+	  An X.509 certificate is five deep, down to the pair of a type and a
+	  value in one of its names. What nests further in practice does so
+	  through an OCTET STRING, which is contents to asn1_check() and is
+	  not entered. The default is several times what a document has a
+	  reason to need.
+
+	  The visitors have no such number and need none. How deep they go is
+	  how deep the caller wrote them.
+
+config CRYPTO_TRANSFORM_ASN1_TRACE
+	bool "(ASN.1) log the elements <crypto/asn1.h> visits"
+	default n
+	depends on CRYPTO_TRANSFORM_ASN1 && LOGGING
+	help
+	  Make every visitor that takes an element say so through debug1():
+	  its type, the length of its contents and, for what is not
+	  constructed, what they are, as asn1_describe() writes it. Seen at
+	  verbosity 1 and above.
+
+	  It is for working out why a document is not being read the way its
+	  schema says, and it writes what it reads: a build with this set
+	  puts the start of every visited value into the log, private keys
+	  included. Not for a build that handles real ones.
+
+	  It also puts a call and a buffer of 96 bytes into every visitor,
+	  which is the cost the visitors exist not to have.
+
+	  debug1() is hpc's (hpc/log.h), so a program built with this has to
+	  link hpc's log runtime, as a tree that builds hpc does. This package
+	  on its own builds none.
+
+	  If unsure, say N.
+
 endmenu

@@ -126,28 +126,6 @@ struct mb {
 #define bb_init(__addr, __size) \
   ({ struct bb __bb = (struct bb){.ptr = (__addr), .len = (__size) }; __bb; })
 
-/*
- * Concatenate a string to an bbuf buffer
- *
- * @param bb pointer to the bbuf struct
- * @param str the string to append; must be at least len bytes long
- * @param len the number of characters of *str to concatenate to the buf
- * @note bb->len will be set to the length of the new string
- * @note bb->buf will be null-terminated
- */
-
-void bb_strmemcat(struct bb *bb, const char *str, size_t len);
-
-/*
- * Concatenate a string to an bbuf buffer
- *
- * @param bb pointer to the bbuf struct
- * @param str the string to append
- * @note bb->len will be set to the length of the new string
- */
-
-#define bb_strcat(bb, str) bb_strmemcat(bb, str, strlen(str))
-
 static inline void *
 bb_unpack(struct bb *bb, size_t size)
 {

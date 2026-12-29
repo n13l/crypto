@@ -23,9 +23,28 @@
 #   test_gcm   AES-128/256-GCM, the other AEAD the record layer opens with:
 #              the GCM specification's own vectors, then round trips at every
 #              record length. Linked and configured like test_chachapoly.
+#
 #   test_unaligned
 #              the byte order helpers of hpc/mem/unaligned.h, which every
 #              target must agree on; header only, so it builds everywhere.
+#
+#   test_log   log-capture.h, the header a test reads the log through: what
+#              <hpc/log.h> is given, as lines in the test's own buffer. Header
+#              only, and it passes in a build that logs nothing by showing
+#              that it logs nothing. test_json and test_asn1 check their
+#              traces with it.
+#
+#   test_json  the JSON visitors (crypto/json.h) and the vendored yyjson under
+#              them, as the build configured it (modules/transform/Kconfig):
+#              what is read and what is refused, against a guard page like
+#              test_wire, and each option that compiles part of yyjson in.
+#
+#   test_asn1  the ASN.1 visitors (crypto/asn1.h) and what they do not inline
+#              (modules/transform/asn1): every length form against a decoder
+#              written out from X.690, the calendar against the C library's,
+#              asn1_check() against a walk made of the visitors, and documents
+#              OpenSSL wrote, whole, cut short and damaged, all of it against
+#              a guard page like test_wire.
 #
 # Makefile.build makes the directories obj-y needs; those of a test are ours.
 _dummy := $(shell mkdir -p $(obj)/cipher $(obj)/transform)
@@ -38,6 +57,11 @@ test_wire-y := wire.o
 test_lv-y := lv.o
 cmockatest-y += test_unaligned
 test_unaligned-y := unaligned.o
+cmockatest-y += test_log
+test_log-y := log.o
+# base16, base64 and the CRCs, which no option builds
+cmockatest-y += test_encoding
+test_encoding-y := transform/encoding.o
 
 # Off by default, so these compile the implementation in where the archive
 # lacks it, and run in every configuration.
@@ -59,6 +83,28 @@ CMOCKA_LIBS_test_hpack = $(CRYPTO_MODULES)/built-in.o
 cmockatest-y += test_qpack
 test_qpack-y := transform/qpack.o
 CMOCKA_LIBS_test_qpack = $(CRYPTO_MODULES)/built-in.o
+
+# crypto/asn1.h is a header and its module is off by default, compiled in
+# where the archive lacks it like the two above.
+cmockatest-y += test_asn1
+test_asn1-y := transform/asn1.o
+CMOCKA_LIBS_test_asn1 = $(CRYPTO_MODULES)/built-in.o
+
+# crypto/json.h, over yyjson. Off by default like the two above and compiled in
+# the same way where the archive lacks it, as transform/yyjson.o: yyjson keeps
+# a translation unit to itself. Unlike theirs its source is a submodule, so
+# the test is built where that is checked out (bootstrap.sh), or the option is
+# on and its absence should be an error. A tree embedding this package that
+# has not checked it out simply has no test_json.
+YYJSON_C := $(srctree)/$(CRYPTO_DIR)/vendor/yyjson/src/yyjson.c
+ifneq ($(CONFIG_CRYPTO_TRANSFORM_JSON)$(wildcard $(YYJSON_C)),)
+cmockatest-y += test_json
+test_json-y := transform/json.o
+ifndef CONFIG_CRYPTO_TRANSFORM_JSON
+test_json-y += transform/yyjson.o
+endif
+CMOCKA_LIBS_test_json = $(CRYPTO_MODULES)/built-in.o
+endif
 
 # The loadable modules ("make modules"), opened as a host program would. The
 # test is that host: what the modules import is exported from it.

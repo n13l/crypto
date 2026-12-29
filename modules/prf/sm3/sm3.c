@@ -40,7 +40,7 @@
 
 /* HMAC-SM3 over a vector of message segments */
 
-static inline void
+static __attribute__((noinline, unused)) void
 hmac_sm3_vec(const u8 *key, unsigned int key_len, unsigned int num,
              const u8 **msg, const unsigned int *msg_len, u8 *mac)
 {
@@ -117,4 +117,6 @@ prf_sm3(struct prf_context *prf,
 
 	crypto_memzero(A, sizeof(A));
 	crypto_memzero(P, sizeof(P));
+	/* the pads, where the compiler spilled them */
+	crypto_cleanse_stack();
 }

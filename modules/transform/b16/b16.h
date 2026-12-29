@@ -25,13 +25,21 @@
 #ifndef __GENERIC_CRYPTO_B16_H__
 #define __GENERIC_CRYPTO_B16_H__
 
-#include <sys/compiler.h>
-#include <sys/log.h>
+#include <hpc/compiler.h>
+#include <stddef.h>
 
 __BEGIN_DECLS
 
+/*
+ * The decoders do not check that what they are given is hexadecimal, and a
+ * digit left over at the end is ignored. Only b16_decode() is told the size of
+ * the output; the others write up to |len| / 2 bytes, which |buf| has to have.
+ */
+
+/* lower case; |dst| takes 2 * |bytes| characters and a terminating NUL */
 void b16_encode(const u8 *src, size_t bytes, char *dst);
 void b16_decode(const char *str, size_t len, u8 *buf, size_t size);
+/* skips a leading "0x", and spaces and dashes between bytes */
 void b16_decode_adjust(const char *str, size_t len, u8 *buf);
 void b16_decode_fast(const char *str, size_t len, u8 *buf);
 

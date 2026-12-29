@@ -199,10 +199,6 @@ ccm_params_ok(int input_length, size_t key_len, size_t iv_len, size_t tag_len)
 	return 1;
 }
 
-#ifdef CCM_SOFT_FALLBACK	/* the accelerated build of this file */
-#include "soft.h"
-#endif
-
 int
 CCM_ENCRYPT_AAD(u8 *output, const u8 *input, int input_length,
 		    const u8 *aad, size_t aad_len,
@@ -214,12 +210,6 @@ CCM_ENCRYPT_AAD(u8 *output, const u8 *input, int input_length,
 	size_t len = (size_t)input_length;
 	unsigned int i;
 
-#ifdef CCM_SOFT_FALLBACK
-	if (!aes_aws_usable())
-		return aes_ccm_encrypt_aad_soft(output, input, input_length,
-						aad, aad_len, key, key_len,
-						iv, iv_len, tag_len);
-#endif
 	if (!ccm_params_ok(input_length, key_len, iv_len, tag_len))
 		return CCM_AUTH_FAILURE;
 	if (ccm_key_init(&k, key, key_len))
@@ -248,12 +238,6 @@ CCM_DECRYPT_AAD(u8 *output, const u8 *input, int input_length,
 	size_t len;
 	unsigned int i, diff = 0;
 
-#ifdef CCM_SOFT_FALLBACK
-	if (!aes_aws_usable())
-		return aes_ccm_decrypt_aad_soft(output, input, input_length,
-						aad, aad_len, key, key_len,
-						iv, iv_len, tag_len);
-#endif
 	if (input_length < 0 || (size_t)input_length < tag_len)
 		return CCM_AUTH_FAILURE;
 	len = (size_t)input_length - tag_len;

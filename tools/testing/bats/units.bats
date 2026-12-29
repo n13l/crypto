@@ -108,12 +108,28 @@ run_unit() {
     run_unit test_unaligned
 }
 
+@test "units: encoding cmocka group (base16, base64, CRC)" {
+    run_unit test_encoding
+}
+
 @test "units: hpack cmocka group" {
     run_unit test_hpack
 }
 
 @test "units: qpack cmocka group" {
     run_unit test_qpack
+}
+
+@test "units: log cmocka group (log-capture.h, what a test reads the log with)" {
+    run_unit test_log
+}
+
+@test "units: json cmocka group (crypto/json.h over yyjson)" {
+    run_unit test_json
+}
+
+@test "units: asn1 cmocka group (crypto/asn1.h, DER)" {
+    run_unit test_asn1
 }
 
 @test "units: keylog cmocka group" {

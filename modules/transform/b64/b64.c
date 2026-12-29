@@ -1,6 +1,5 @@
-#include <sys/compiler.h>
-#include <stdlib.h>
-#include <ctype.h>
+#include <hpc/compiler.h>
+#include "b64.h"
 
 static const byte b64_tab[] =
 {
@@ -14,7 +13,7 @@ static const byte b64_tab[] =
 static const byte b64_pad = '=';
 
 unsigned int
-b64_enc(byte *dst, const byte *src, unsigned int len)
+b64_encode(byte *dst, const byte *src, unsigned int len)
 {
 	byte *d = dst;
 	const byte *c = src;

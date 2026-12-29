@@ -26,8 +26,8 @@ choice
 	# Build-time: pinned to the configured target CPU.
 	default CRYPTO_CIPHER_AES_SEL_AWS_X86_64 if CC_CPU_ACCEL_BUILDTIME && SRCARCH = "x86" && 64BIT
 	default CRYPTO_CIPHER_AES_SEL_AWS_ARMV8 if CC_CPU_ACCEL_BUILDTIME && SRCARCH = "arm64"
-	# Runtime: aws-lc assembly, which checks the CPU and falls back to the
-	# portable code on one without AES-NI/CE.
+	# Runtime: aws-lc assembly, which checks the CPU and falls back to
+	# constant-time C on one without AES-NI/CE.
 	default CRYPTO_CIPHER_AES_SEL_AWS_X86_64 if CC_CPU_ACCEL_RUNTIME && SRCARCH = "x86" && 64BIT
 	default CRYPTO_CIPHER_AES_SEL_AWS_ARMV8 if CC_CPU_ACCEL_RUNTIME && SRCARCH = "arm64"
 	default CRYPTO_CIPHER_AES_SEL_GENERIC
@@ -44,7 +44,11 @@ config CRYPTO_CIPHER_AES_SEL_GENERIC
 	bool "AES (generic)"
 	select CRYPTO_CIPHER_AES_GENERIC
 	help
-	  Portable table-based AES-128/256 (CBC and GCM modes).
+	  Portable table-based AES-128/256 (CBC and GCM modes). The tables are
+	  indexed by key and data, so its timing is not independent of them:
+	  code sharing the machine can learn the key from the cache. Where
+	  that matters use an accelerated choice, whose fallback for a CPU
+	  without the instructions is constant-time.
 
 config CRYPTO_CIPHER_AES_SEL_AWS_X86_64
 	bool "AES (assembly, aws-lc, x86_64)"
@@ -52,7 +56,9 @@ config CRYPTO_CIPHER_AES_SEL_AWS_X86_64
 	select CRYPTO_CIPHER_AES_AWS_X86_64
 	help
 	  AES-128/256 using aws-lc AES-NI block/CTR/CBC assembly with CLMUL
-	  GHASH for GCM, on x86_64.
+	  GHASH for GCM, on x86_64. On a CPU without AES-NI or PCLMULQDQ it
+	  runs aws-lc's bitsliced C instead, which is much slower and as
+	  constant-time as the assembly.
 
 config CRYPTO_CIPHER_AES_SEL_AWS_ARMV8
 	bool "AES (assembly, aws-lc, ARMv8)"
@@ -60,7 +66,9 @@ config CRYPTO_CIPHER_AES_SEL_AWS_ARMV8
 	select CRYPTO_CIPHER_AES_AWS_ARMV8
 	help
 	  AES-128/256 using aws-lc ARMv8 Cryptography Extension assembly with
-	  PMULL GHASH for GCM.
+	  PMULL GHASH for GCM. On a CPU without those instructions it runs
+	  aws-lc's bitsliced C instead, which is much slower and as
+	  constant-time as the assembly.
 
 endchoice
 
@@ -73,6 +81,7 @@ config CRYPTO_CIPHER_AES_DYN_GENERIC
 	default m
 	help
 	  Portable table-based AES-128/256 (CBC and GCM modes), loadable module.
+	  Its timing depends on the key and data.
 
 config CRYPTO_CIPHER_AES_DYN_AWS_X86_64
 	tristate "AES (assembly, aws-lc, x86_64)"

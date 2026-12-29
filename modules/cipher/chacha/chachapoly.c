@@ -122,9 +122,26 @@ int chachapoly_init(struct chachapoly_ctx *ctx, const void *key, int key_len)
     return CHACHAPOLY_OK;
 }
 
-int chachapoly_crypt(struct chachapoly_ctx *ctx, const void *nonce,
-        const void *ad, int ad_len, void *input, int input_len,
-        void *output, void *tag, int tag_len, int encrypt)
+/*
+ * Whether this build checks the tag of what it decrypts; see
+ * CONFIG_CRYPTO_VERIFIED_DECRYPT_AEAD. When it does not, a decrypt asks for
+ * the keystream and no more, which also takes the fused backend out of the
+ * picture - it has no entry point that skips the authenticator - and gives
+ * most of the saving back.
+ */
+#ifdef CONFIG_CRYPTO_VERIFIED_DECRYPT_AEAD
+#define CHACHAPOLY_AUTH(encrypt) 1
+#else
+#define CHACHAPOLY_AUTH(encrypt) (encrypt)
+#endif
+
+/*
+ * |auth| 0 is the keystream alone: |tag| and |ad| are not looked at, and
+ * nothing is authenticated.
+ */
+static int chachapoly_do_crypt(struct chachapoly_ctx *ctx, const void *nonce,
+        const void *ad, int ad_len, const void *input, int input_len,
+        void *output, void *tag, int auth, int encrypt)
 {
     unsigned char poly_key[CHACHA_BLOCKLEN];
     unsigned char calc_tag[POLY1305_TAGLEN];
@@ -132,39 +149,24 @@ int chachapoly_crypt(struct chachapoly_ctx *ctx, const void *nonce,
 
     if (!ctx->key_bits)
         return CHACHAPOLY_BAD_KEY;
-    if (ad_len < 0 || input_len < 0 || tag_len < 0 ||
-        tag_len > POLY1305_TAGLEN)
+    if (ad_len < 0 || input_len < 0)
         return CHACHAPOLY_BAD_LEN;
 
-#ifndef CONFIG_CRYPTO_VERIFIED_DECRYPT_AEAD
-    /*
-     * Nothing will read the tag, so ask for the keystream and no more. That
-     * is already a case this function has - it is what tag_len 0 means - so
-     * saying it that way also takes the fused backend out of the picture,
-     * which has no entry point that skips the authenticator, and gives most
-     * of the saving back. CONFIG_CRYPTO_VERIFIED_DECRYPT_AEAD has the rest.
-     */
-    if (!encrypt)
-        tag_len = 0;
-#endif
-
 #ifdef CHACHAPOLY_FUSED
-    if (chachapoly_fused_capable(ctx, tag_len)) {
+    if (chachapoly_fused_capable(ctx, auth)) {
         /*
          * One pass, so unlike the construction below the plaintext is
-         * written before the tag is known: on CHACHAPOLY_INVALID_MAC
-         * @output holds unauthenticated bytes and the caller must discard
-         * it rather than read it. That is what the fused assembly buys and
-         * it is what aws-lc's own AEAD does with it.
+         * written before the tag is known. A caller never sees it if the
+         * tag is wrong: @output is cleared before CHACHAPOLY_INVALID_MAC.
          */
         chachapoly_fused_crypt(ctx, nonce, ad, ad_len, input, input_len,
                                output, calc_tag, encrypt);
         crypto_cleanse_stack();
         if (encrypt) {
-            memcpy(tag, calc_tag, (size_t)tag_len);
+            memcpy(tag, calc_tag, POLY1305_TAGLEN);
             return CHACHAPOLY_OK;
         }
-        if (memcmp_eq(calc_tag, tag, tag_len) != 0) {
+        if (memcmp_eq(calc_tag, tag, POLY1305_TAGLEN) != 0) {
             crypto_clear(output, (size_t)input_len);
             cipher_wipe(calc_tag, sizeof(calc_tag));
             return CHACHAPOLY_INVALID_MAC;
@@ -179,9 +181,9 @@ int chachapoly_crypt(struct chachapoly_ctx *ctx, const void *nonce,
     chacha_encrypt_bytes(&ctx->cha_ctx, poly_key, poly_key, sizeof(poly_key));
 
     /* check tag if decrypting */
-    if (encrypt == 0 && tag_len) {
+    if (encrypt == 0 && auth) {
         poly1305_get_tag(poly_key, ad, ad_len, input, input_len, calc_tag);
-        if (memcmp_eq(calc_tag, tag, tag_len) != 0) {
+        if (memcmp_eq(calc_tag, tag, POLY1305_TAGLEN) != 0) {
             cipher_wipe(poly_key, sizeof(poly_key));
             crypto_cleanse_stack();
             cipher_wipe(calc_tag, sizeof(calc_tag));
@@ -191,13 +193,13 @@ int chachapoly_crypt(struct chachapoly_ctx *ctx, const void *nonce,
 
     /* crypt data */
     chacha_ivsetup(&ctx->cha_ctx, nonce, one);
-    chacha_encrypt_bytes(&ctx->cha_ctx, (unsigned char *)input,
+    chacha_encrypt_bytes(&ctx->cha_ctx, (const unsigned char *)input,
                          (unsigned char *)output, input_len);
 
     /* add tag if encrypting */
-    if (encrypt && tag_len) {
+    if (encrypt && auth) {
         poly1305_get_tag(poly_key, ad, ad_len, output, input_len, calc_tag);
-        memcpy(tag, calc_tag, tag_len);
+        memcpy(tag, calc_tag, POLY1305_TAGLEN);
     }
 
     cipher_wipe(poly_key, sizeof(poly_key));
@@ -206,24 +208,40 @@ int chachapoly_crypt(struct chachapoly_ctx *ctx, const void *nonce,
     return CHACHAPOLY_OK;
 }
 
+int chachapoly_crypt(struct chachapoly_ctx *ctx, const void *nonce,
+        const void *ad, int ad_len, void *input, int input_len,
+        void *output, void *tag, int tag_len, int encrypt)
+{
+    if (!ctx->key_bits)
+        return CHACHAPOLY_BAD_KEY;
+    if (tag_len != POLY1305_TAGLEN)
+        return CHACHAPOLY_BAD_LEN;
+    return chachapoly_do_crypt(ctx, nonce, ad, ad_len, input, input_len,
+                               output, tag, CHACHAPOLY_AUTH(encrypt), encrypt);
+}
+
+int chachapoly_crypt_unauthenticated(struct chachapoly_ctx *ctx,
+        const void *nonce, const void *input, int input_len, void *output)
+{
+    /* the keystream is the same in both directions */
+    return chachapoly_do_crypt(ctx, nonce, NULL, 0, input, input_len, output,
+                               NULL, 0, 0);
+}
+
 int chachapoly_crypt_short(struct chachapoly_ctx *ctx, const void *nonce,
         const void *ad, int ad_len, void *input, int input_len,
         void *output, void *tag, int tag_len, int encrypt)
 {
     unsigned char keystream[CHACHA_BLOCKLEN];
     unsigned char calc_tag[POLY1305_TAGLEN];
+    const int auth = CHACHAPOLY_AUTH(encrypt);
     int i;
 
     if (!ctx->key_bits)
         return CHACHAPOLY_BAD_KEY;
-    if (ad_len < 0 || input_len < 0 || input_len > 32 || tag_len < 0 ||
-        tag_len > POLY1305_TAGLEN)
+    if (ad_len < 0 || input_len < 0 || input_len > 32 ||
+        tag_len != POLY1305_TAGLEN)
         return CHACHAPOLY_BAD_LEN;
-
-#ifndef CONFIG_CRYPTO_VERIFIED_DECRYPT_AEAD
-    if (!encrypt)
-        tag_len = 0;    /* see chachapoly_crypt() above */
-#endif
 
     /* initialize keystream and generate poly1305 key */
     memset(keystream, 0, sizeof(keystream));
@@ -232,9 +250,9 @@ int chachapoly_crypt_short(struct chachapoly_ctx *ctx, const void *nonce,
             sizeof(keystream));
 
     /* check tag if decrypting */
-    if (encrypt == 0 && tag_len) {
+    if (encrypt == 0 && auth) {
         poly1305_get_tag(keystream, ad, ad_len, input, input_len, calc_tag);
-        if (memcmp_eq(calc_tag, tag, tag_len) != 0) {
+        if (memcmp_eq(calc_tag, tag, POLY1305_TAGLEN) != 0) {
             cipher_wipe(keystream, sizeof(keystream));
             crypto_cleanse_stack();
             return CHACHAPOLY_INVALID_MAC;
@@ -248,9 +266,9 @@ int chachapoly_crypt_short(struct chachapoly_ctx *ctx, const void *nonce,
     }
 
     /* add tag if encrypting */
-    if (encrypt && tag_len) {
+    if (encrypt && auth) {
         poly1305_get_tag(keystream, ad, ad_len, output, input_len, calc_tag);
-        memcpy(tag, calc_tag, tag_len);
+        memcpy(tag, calc_tag, POLY1305_TAGLEN);
     }
 
     cipher_wipe(keystream, sizeof(keystream));

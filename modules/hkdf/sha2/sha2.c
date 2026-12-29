@@ -116,20 +116,21 @@ hkdf_sha224_expand(u8 *okm, unsigned int okm_len,
     if (okm_len > 255 * SHA224_DIGEST_SIZE)
         return -1;
 
+    /* before the first write to |okm|, which may be |prk| */
+    memset(k, 0, SHA224_BLOCK_SIZE);
+    if (prk_len > SHA224_BLOCK_SIZE) {
+        arch_sha2_224_init(&ctx);
+        arch_sha2_224_update(&ctx, prk, prk_len);
+        arch_sha2_224_final(&ctx, k);
+    } else {
+        memcpy(k, prk, prk_len);
+    }
+
+    for (j = 0; j < SHA224_BLOCK_SIZE; j++)
+        k[j] ^= 0x36;
+
     for (i = 1; i <= n; i++) {
         u8 c = (u8)i;
-
-        memset(k, 0, SHA224_BLOCK_SIZE);
-        if (prk_len > SHA224_BLOCK_SIZE) {
-            arch_sha2_224_init(&ctx);
-            arch_sha2_224_update(&ctx, prk, prk_len);
-            arch_sha2_224_final(&ctx, k);
-        } else {
-            memcpy(k, prk, prk_len);
-        }
-
-        for (j = 0; j < SHA224_BLOCK_SIZE; j++)
-            k[j] ^= 0x36;
 
         arch_sha2_224_init(&ctx);
         arch_sha2_224_update(&ctx, k, SHA224_BLOCK_SIZE);
@@ -150,6 +151,10 @@ hkdf_sha224_expand(u8 *okm, unsigned int okm_len,
         arch_sha2_224_update(&ctx, k, SHA224_BLOCK_SIZE);
         arch_sha2_224_update(&ctx, inner, SHA224_DIGEST_SIZE);
         arch_sha2_224_final(&ctx, t);
+
+        /* back to the inner pad for the next block */
+        for (j = 0; j < SHA224_BLOCK_SIZE; j++)
+            k[j] ^= 0x36 ^ 0x5c;
 
         todo = okm_len - done;
         if (todo > SHA224_DIGEST_SIZE)
@@ -260,20 +265,21 @@ hkdf_sha256_expand(u8 *okm, unsigned int okm_len,
     if (okm_len > 255 * SHA256_DIGEST_SIZE)
         return -1;
 
+    /* before the first write to |okm|, which may be |prk| */
+    memset(k, 0, SHA256_BLOCK_SIZE);
+    if (prk_len > SHA256_BLOCK_SIZE) {
+        arch_sha2_256_init(&ctx);
+        arch_sha2_256_update(&ctx, prk, prk_len);
+        arch_sha2_256_final(&ctx, k);
+    } else {
+        memcpy(k, prk, prk_len);
+    }
+
+    for (j = 0; j < SHA256_BLOCK_SIZE; j++)
+        k[j] ^= 0x36;
+
     for (i = 1; i <= n; i++) {
         u8 c = (u8)i;
-
-        memset(k, 0, SHA256_BLOCK_SIZE);
-        if (prk_len > SHA256_BLOCK_SIZE) {
-            arch_sha2_256_init(&ctx);
-            arch_sha2_256_update(&ctx, prk, prk_len);
-            arch_sha2_256_final(&ctx, k);
-        } else {
-            memcpy(k, prk, prk_len);
-        }
-
-        for (j = 0; j < SHA256_BLOCK_SIZE; j++)
-            k[j] ^= 0x36;
 
         arch_sha2_256_init(&ctx);
         arch_sha2_256_update(&ctx, k, SHA256_BLOCK_SIZE);
@@ -294,6 +300,10 @@ hkdf_sha256_expand(u8 *okm, unsigned int okm_len,
         arch_sha2_256_update(&ctx, k, SHA256_BLOCK_SIZE);
         arch_sha2_256_update(&ctx, inner, SHA256_DIGEST_SIZE);
         arch_sha2_256_final(&ctx, t);
+
+        /* back to the inner pad for the next block */
+        for (j = 0; j < SHA256_BLOCK_SIZE; j++)
+            k[j] ^= 0x36 ^ 0x5c;
 
         todo = okm_len - done;
         if (todo > SHA256_DIGEST_SIZE)
@@ -404,20 +414,21 @@ hkdf_sha384_expand(u8 *okm, unsigned int okm_len,
     if (okm_len > 255 * SHA384_DIGEST_SIZE)
         return -1;
 
+    /* before the first write to |okm|, which may be |prk| */
+    memset(k, 0, SHA384_BLOCK_SIZE);
+    if (prk_len > SHA384_BLOCK_SIZE) {
+        arch_sha2_384_init(&ctx);
+        arch_sha2_384_update(&ctx, prk, prk_len);
+        arch_sha2_384_final(&ctx, k);
+    } else {
+        memcpy(k, prk, prk_len);
+    }
+
+    for (j = 0; j < SHA384_BLOCK_SIZE; j++)
+        k[j] ^= 0x36;
+
     for (i = 1; i <= n; i++) {
         u8 c = (u8)i;
-
-        memset(k, 0, SHA384_BLOCK_SIZE);
-        if (prk_len > SHA384_BLOCK_SIZE) {
-            arch_sha2_384_init(&ctx);
-            arch_sha2_384_update(&ctx, prk, prk_len);
-            arch_sha2_384_final(&ctx, k);
-        } else {
-            memcpy(k, prk, prk_len);
-        }
-
-        for (j = 0; j < SHA384_BLOCK_SIZE; j++)
-            k[j] ^= 0x36;
 
         arch_sha2_384_init(&ctx);
         arch_sha2_384_update(&ctx, k, SHA384_BLOCK_SIZE);
@@ -438,6 +449,10 @@ hkdf_sha384_expand(u8 *okm, unsigned int okm_len,
         arch_sha2_384_update(&ctx, k, SHA384_BLOCK_SIZE);
         arch_sha2_384_update(&ctx, inner, SHA384_DIGEST_SIZE);
         arch_sha2_384_final(&ctx, t);
+
+        /* back to the inner pad for the next block */
+        for (j = 0; j < SHA384_BLOCK_SIZE; j++)
+            k[j] ^= 0x36 ^ 0x5c;
 
         todo = okm_len - done;
         if (todo > SHA384_DIGEST_SIZE)
@@ -548,20 +563,21 @@ hkdf_sha512_expand(u8 *okm, unsigned int okm_len,
     if (okm_len > 255 * SHA512_DIGEST_SIZE)
         return -1;
 
+    /* before the first write to |okm|, which may be |prk| */
+    memset(k, 0, SHA512_BLOCK_SIZE);
+    if (prk_len > SHA512_BLOCK_SIZE) {
+        arch_sha2_512_init(&ctx);
+        arch_sha2_512_update(&ctx, prk, prk_len);
+        arch_sha2_512_final(&ctx, k);
+    } else {
+        memcpy(k, prk, prk_len);
+    }
+
+    for (j = 0; j < SHA512_BLOCK_SIZE; j++)
+        k[j] ^= 0x36;
+
     for (i = 1; i <= n; i++) {
         u8 c = (u8)i;
-
-        memset(k, 0, SHA512_BLOCK_SIZE);
-        if (prk_len > SHA512_BLOCK_SIZE) {
-            arch_sha2_512_init(&ctx);
-            arch_sha2_512_update(&ctx, prk, prk_len);
-            arch_sha2_512_final(&ctx, k);
-        } else {
-            memcpy(k, prk, prk_len);
-        }
-
-        for (j = 0; j < SHA512_BLOCK_SIZE; j++)
-            k[j] ^= 0x36;
 
         arch_sha2_512_init(&ctx);
         arch_sha2_512_update(&ctx, k, SHA512_BLOCK_SIZE);
@@ -582,6 +598,10 @@ hkdf_sha512_expand(u8 *okm, unsigned int okm_len,
         arch_sha2_512_update(&ctx, k, SHA512_BLOCK_SIZE);
         arch_sha2_512_update(&ctx, inner, SHA512_DIGEST_SIZE);
         arch_sha2_512_final(&ctx, t);
+
+        /* back to the inner pad for the next block */
+        for (j = 0; j < SHA512_BLOCK_SIZE; j++)
+            k[j] ^= 0x36 ^ 0x5c;
 
         todo = okm_len - done;
         if (todo > SHA512_DIGEST_SIZE)

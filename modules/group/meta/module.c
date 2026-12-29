@@ -8,7 +8,7 @@
  * dependency.
  *
  * To add real key-exchange for one of these groups, create a per-group module
- * following modules/group/x25519 (generic C) + x25519/aws/* (s2n-bignum
+ * following modules/group/x25519 (generic C) + x25519/aws (s2n-bignum
  * assembly) and drop its id from the table below — the registry lets the
  * dedicated entry replace this one.
  *
@@ -52,7 +52,7 @@ static struct group_algorithm meta_groups[] = {
 	G(GROUP_FFDHE4096, GROUP_CAT_FFDHE, 512, 512, 512, 1, 1,
 	  "ffdhe4096", "Finite-field DHE 4096-bit (identification)"),
 
-	/* Post-quantum hybrids (RFC 9370 / drafts), TLS 1.3 only */
+	/* Post-quantum hybrids (draft-ietf-tls-ecdhe-mlkem), TLS 1.3 only */
 	H(GROUP_X25519MLKEM768,       1216, 1120, 64,
 	  "x25519mlkem768", "X25519 + ML-KEM-768 hybrid (identification)"),
 	H(GROUP_SECP256R1MLKEM768,    1249, 1153, 64,

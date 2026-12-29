@@ -23,6 +23,11 @@ enum algorithm_hkdf {
 
 typedef void (*hkdf_extract_fn)(u8 *, unsigned int, const u8 *, unsigned int,
 				const u8 *, unsigned int);
+/*
+ * Expand and the two steps in one return -1, with nothing written, for more
+ * than 255 blocks of output. The output may be the buffer the PRK is in; it
+ * must not overlap the info, which every block reads again.
+ */
 typedef int (*hkdf_expand_fn)(u8 *, unsigned int, const u8 *, unsigned int,
 			      const u8 *, unsigned int);
 typedef int (*hkdf_fn)(u8 *, unsigned int, const u8 *, unsigned int,

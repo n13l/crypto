@@ -7,7 +7,8 @@
  *
  */
 
-#include <sys/compiler.h>
+#include <hpc/compiler.h>
+#include <hpc/mem/unaligned.h>
 
 enum crc32_mode {
 	CRC_MODE_DEFAULT,/* Default algorithm (4K table) */
@@ -579,12 +580,14 @@ crc32_update_by4(struct crc32 *crc32, const byte *buf, unsigned int len)
 {
 	unsigned int init_bytes, words;
 	u32 crc = crc32->state;
-	u32 term1, term2, *buf32;
+	u32 term1, term2;
 
 	/* Align start address to a multiple of 4 bytes */
 	init_bytes = ((uintptr_t) buf) & 3;
 	if (init_bytes) {
 		init_bytes = 4 - init_bytes;
+		if (init_bytes > len)
+			init_bytes = len;
 		len -= init_bytes;
 		while (init_bytes--)
 			crc = table_il8_o32[(crc ^ *buf++) & 0x000000FF] ^
@@ -593,9 +596,10 @@ crc32_update_by4(struct crc32 *crc32, const byte *buf, unsigned int len)
 
 	words = len / 4;
 	len -= 4*words;
-	buf32 = (u32 *) buf;
 	while (words--) {
-		crc ^= *buf32++;
+		/* the tables take the bytes in order, first one lowest */
+		crc ^= get_u32_le(buf);
+		buf += 4;
 		term1 = table_il8_o56[crc & 0x000000FF] ^ 
 		        table_il8_o48[(crc >> 8) & 0x000000FF];
 		term2 = crc >> 16;
@@ -604,7 +608,6 @@ crc32_update_by4(struct crc32 *crc32, const byte *buf, unsigned int len)
 		      table_il8_o32[(term2 >> 8) & 0x000000FF];
 	}
 
-	buf = (byte *) buf32;
 	while (len--)
 		crc = table_il8_o32[(crc ^ *buf++) & 0x000000FF] ^ 
 		     (crc >> 8);
@@ -617,12 +620,14 @@ crc32_update_by8(struct crc32 *crc32, const byte *buf, unsigned int len)
 {
 	unsigned int init_bytes, quads;
 	u32 crc = crc32->state;
-	u32 term1, term2, *buf32;
+	u32 term1, term2;
 
 	/* Align start address to a multiple of 8 bytes */
 	init_bytes = ((uintptr_t) buf) & 7;
 	if (init_bytes) {
 		init_bytes = 8 - init_bytes;
+		if (init_bytes > len)
+			init_bytes = len;
 		len -= init_bytes;
 		while (init_bytes--)
 			crc = table_il8_o32[(crc ^ *buf++) & 0x000000FF] ^
@@ -631,27 +636,27 @@ crc32_update_by8(struct crc32 *crc32, const byte *buf, unsigned int len)
 
 	quads = len / 8;
 	len -= 8*quads;
-	buf32 = (u32 *) buf;
 	while (quads--) {
-		crc ^= *buf32++;
+		u32 next = get_u32_le(buf + 4);
+
+		crc ^= get_u32_le(buf);
 		term1 = table_il8_o88[crc & 0x000000FF] ^
 		table_il8_o80[(crc >> 8) & 0x000000FF];
 		term2 = crc >> 16;
 		crc = term1 ^
 		table_il8_o72[term2 & 0x000000FF] ^
 		table_il8_o64[(term2 >> 8) & 0x000000FF];
-		term1 = table_il8_o56[*buf32 & 0x000000FF] ^
-		table_il8_o48[(*buf32 >> 8) & 0x000000FF];
+		term1 = table_il8_o56[next & 0x000000FF] ^
+		table_il8_o48[(next >> 8) & 0x000000FF];
 
-		term2 = *buf32 >> 16;
+		term2 = next >> 16;
 		crc = crc ^
 		term1 ^
 		table_il8_o40[term2  & 0x000000FF] ^
 		table_il8_o32[(term2 >> 8) & 0x000000FF];
-		buf32++;
+		buf += 8;
 	}
 
-	buf = (byte *) buf32;
 	while (len--)
 		crc = table_il8_o32[(crc ^ *buf++) & 0x000000FF] ^
 		     (crc >> 8);

@@ -883,6 +883,8 @@ int gcm_finish( gcm_context *ctx,   // pointer to user-provided GCM context
     uint64_t orig_add_len = ctx->add_len * 8;
     size_t i;
 
+    if( tag_len > 16 )                  // there is no more tag than that
+        return( GCM_AUTH_FAILURE );
     if( tag_len != 0 ) memcpy( tag, ctx->base_ectr, tag_len );
 
     if( orig_len || orig_add_len ) {
@@ -937,8 +939,7 @@ int gcm_crypt_and_tag(
     */
     gcm_start  ( ctx, mode, iv, iv_len, add, add_len );
     gcm_update ( ctx, length, input, output );
-    gcm_finish ( ctx, tag, tag_len );
-    return( 0 );
+    return( gcm_finish ( ctx, tag, tag_len ) );
 }
 
 
@@ -969,6 +970,12 @@ int gcm_auth_decrypt(
     uchar check_tag[16];        // the tag generated and returned by decryption
     int diff;                   // an ORed flag to detect authentication errors
     size_t i;                   // our local iterator
+
+    // SP 800-38D 5.2.1.2: a tag is 12 to 16 bytes. A shorter one, and least
+    // of all an empty one, is not a check worth reporting success for.
+    if( tag_len < 12 || tag_len > 16 )
+        return( GCM_AUTH_FAILURE );
+
     /*
        we use GCM_DECRYPT_AND_TAG (above) to perform our decryption
        (which is an identical XORing to reverse the previous one)
@@ -1049,10 +1056,11 @@ aes_gcm_decrypt(u8 * output, const u8 *input, int input_length,
 
     int ret = 0;                // our return value
     gcm_context ctx;            // includes the AES context structure
-    int ct_len = input_length - AES_GCM_TAG_LEN;
+    int ct_len;
 
-    if ( ct_len < 0 )           // must carry at least a full tag
+    if ( input_length < AES_GCM_TAG_LEN )   // must carry at least a full tag
         return( GCM_AUTH_FAILURE );
+    ct_len = input_length - AES_GCM_TAG_LEN;
 
     /* an empty IV would make the tag of an empty message the GHASH key */
     if( !iv || !iv_len || gcm_setkey( &ctx, key, (const uint)key_len ) != 0 )
@@ -1102,10 +1110,11 @@ aes_gcm_decrypt_aad(u8 *output, const u8 *input, int input_length,
 {
     int ret = 0;
     gcm_context ctx;
-    int ct_len = input_length - AES_GCM_TAG_LEN;
+    int ct_len;
 
-    if ( ct_len < 0 )
+    if ( input_length < AES_GCM_TAG_LEN )
         return( GCM_AUTH_FAILURE );
+    ct_len = input_length - AES_GCM_TAG_LEN;
 
     /* an empty IV would make the tag of an empty message the GHASH key */
     if( !iv || !iv_len || gcm_setkey( &ctx, key, (const uint)key_len ) != 0 )

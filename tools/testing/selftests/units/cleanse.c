@@ -36,6 +36,14 @@
 #define STACK_SIZE (1u << 20)
 /* a piece of a secret long enough not to turn up by chance */
 #define PIECE 16
+/*
+ * What run_deep() keeps between the thread's own frames and those of the
+ * operation. Only the stack below it is searched: a new thread starts with the
+ * vector registers of its parent, which has just been comparing secrets, and
+ * glibc's start_thread() may store them before the operation has begun.
+ */
+#define GAP 32768u
+#define SEARCH_SIZE (STACK_SIZE - GAP)
 
 static u8 *stack;
 
@@ -50,7 +58,7 @@ struct run {
 static __attribute__((noinline)) void *
 run_deep(void *arg)
 {
-	volatile u8 gap[32768];
+	volatile u8 gap[GAP];
 	void *ret;
 
 	gap[0] = gap[sizeof(gap) - 1] = 0;
@@ -82,7 +90,7 @@ copies_of(const u8 *piece)
 {
 	unsigned int i, n = 0;
 
-	for (i = 0; i + PIECE <= STACK_SIZE; i++)
+	for (i = 0; i + PIECE <= SEARCH_SIZE; i++)
 		if (stack[i] == piece[0] && !memcmp(stack + i, piece, PIECE))
 			n++;
 	return n;

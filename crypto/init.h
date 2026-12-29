@@ -69,7 +69,7 @@ crypto_init(void)
 
 #elif defined(__x86_64__) && defined(__linux__)
 
-extern unsigned int OPENSSL_ia32cap_P[4];
+extern unsigned int OPENSSL_ia32cap_P[8];
 
 static inline void
 crypto_init(void)

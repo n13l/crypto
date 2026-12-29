@@ -239,70 +239,108 @@ sm3_final(struct sm3 *ctx, u8 *out)
 
 /*
  * Digest dispatch: a switch over the *dense* enum algorithm_digest (values
- * 1..9). Density lets the compiler pick the best lowering and fully inline it
+ * 1..11). Density lets the compiler pick the best lowering and fully inline it
  * -- no function-pointer call. On some targets that is an indexed jump table
  * (bounds check + one indirect jump); on others, notably modern aarch64, the
  * compiler deliberately avoids the indirect branch (cores mispredict it and it
  * gains little from the BTB) and emits a balanced tree of predictable direct
  * branches instead. Either shape is effectively free; the algorithm id is
  * public, so no constant-time masking is needed.
+ *
+ * All three return 0, or -1 for an algorithm this build does not have (see
+ * digest_available()). An init that fails leaves the context without one, so
+ * the update and the final after it fail too, and |out| is not written.
  */
 
-static inline void
-digest_init(struct digest *d, enum algorithm_digest algo)
+/* Whether this build can compute |algo|. */
+static inline int
+digest_available(enum algorithm_digest algo)
 {
-	d->algo = algo;
 	switch (algo) {
-	case ALGORITHM_SHA1_160: arch_sha1_160_init((struct sha1 *)d);   return;
-	case ALGORITHM_SHA2_224: arch_sha2_224_init((struct sha256 *)d); return;
-	case ALGORITHM_SHA2_256: arch_sha2_256_init((struct sha256 *)d); return;
-	case ALGORITHM_SHA2_384: arch_sha2_384_init((struct sha512 *)d); return;
-	case ALGORITHM_SHA2_512: arch_sha2_512_init((struct sha512 *)d); return;
-	case ALGORITHM_SHA3_224: arch_sha3_init((struct sha3 *)d, SHA3_224_DIGEST_SIZE); return;
-	case ALGORITHM_SHA3_256: arch_sha3_init((struct sha3 *)d, SHA3_256_DIGEST_SIZE); return;
-	case ALGORITHM_SHA3_384: arch_sha3_init((struct sha3 *)d, SHA3_384_DIGEST_SIZE); return;
-	case ALGORITHM_SHA3_512: arch_sha3_init((struct sha3 *)d, SHA3_512_DIGEST_SIZE); return;
-	case ALGORITHM_MD5:      arch_md5_init((struct md5 *)d);         return;
-	case ALGORITHM_SM3:      arch_sm3_init((struct sm3 *)d);         return;
-	default: return;
+#ifdef HAVE_DIGEST_SHA1_BUILT_IN
+	case ALGORITHM_SHA1_160: return 1;
+#endif
+#ifdef HAVE_DIGEST_SHA2_BUILT_IN
+	case ALGORITHM_SHA2_224:
+	case ALGORITHM_SHA2_256:
+	case ALGORITHM_SHA2_384:
+	case ALGORITHM_SHA2_512: return 1;
+#endif
+#ifdef HAVE_DIGEST_SHA3_BUILT_IN
+	case ALGORITHM_SHA3_224:
+	case ALGORITHM_SHA3_256:
+	case ALGORITHM_SHA3_384:
+	case ALGORITHM_SHA3_512: return 1;
+#endif
+#ifdef HAVE_DIGEST_MD5_BUILT_IN
+	case ALGORITHM_MD5:      return 1;
+#endif
+#ifdef HAVE_DIGEST_SM3_BUILT_IN
+	case ALGORITHM_SM3:      return 1;
+#endif
+	default: return 0;
 	}
 }
 
-static inline void
+static inline int
+digest_init(struct digest *d, enum algorithm_digest algo)
+{
+	if (!digest_available(algo)) {
+		d->algo = (enum algorithm_digest)0;
+		return -1;
+	}
+	d->algo = algo;
+	switch (algo) {
+	case ALGORITHM_SHA1_160: arch_sha1_160_init((struct sha1 *)d);   return 0;
+	case ALGORITHM_SHA2_224: arch_sha2_224_init((struct sha256 *)d); return 0;
+	case ALGORITHM_SHA2_256: arch_sha2_256_init((struct sha256 *)d); return 0;
+	case ALGORITHM_SHA2_384: arch_sha2_384_init((struct sha512 *)d); return 0;
+	case ALGORITHM_SHA2_512: arch_sha2_512_init((struct sha512 *)d); return 0;
+	case ALGORITHM_SHA3_224: arch_sha3_init((struct sha3 *)d, SHA3_224_DIGEST_SIZE); return 0;
+	case ALGORITHM_SHA3_256: arch_sha3_init((struct sha3 *)d, SHA3_256_DIGEST_SIZE); return 0;
+	case ALGORITHM_SHA3_384: arch_sha3_init((struct sha3 *)d, SHA3_384_DIGEST_SIZE); return 0;
+	case ALGORITHM_SHA3_512: arch_sha3_init((struct sha3 *)d, SHA3_512_DIGEST_SIZE); return 0;
+	case ALGORITHM_MD5:      arch_md5_init((struct md5 *)d);         return 0;
+	case ALGORITHM_SM3:      arch_sm3_init((struct sm3 *)d);         return 0;
+	default: return -1;
+	}
+}
+
+static inline int
 digest_update(struct digest *d, const u8 *data, unsigned int len)
 {
 	switch (d->algo) {
-	case ALGORITHM_SHA1_160: arch_sha1_160_update((struct sha1 *)d, data, len);   return;
+	case ALGORITHM_SHA1_160: arch_sha1_160_update((struct sha1 *)d, data, len);   return 0;
 	case ALGORITHM_SHA2_224:
-	case ALGORITHM_SHA2_256: arch_sha2_256_update((struct sha256 *)d, data, len); return;
+	case ALGORITHM_SHA2_256: arch_sha2_256_update((struct sha256 *)d, data, len); return 0;
 	case ALGORITHM_SHA2_384:
-	case ALGORITHM_SHA2_512: arch_sha2_512_update((struct sha512 *)d, data, len); return;
+	case ALGORITHM_SHA2_512: arch_sha2_512_update((struct sha512 *)d, data, len); return 0;
 	case ALGORITHM_SHA3_224:
 	case ALGORITHM_SHA3_256:
 	case ALGORITHM_SHA3_384:
-	case ALGORITHM_SHA3_512: arch_sha3_256_update((struct sha3 *)d, data, len);   return;
-	case ALGORITHM_MD5:      arch_md5_update((struct md5 *)d, data, len);         return;
-	case ALGORITHM_SM3:      arch_sm3_update((struct sm3 *)d, data, len);         return;
-	default: return;
+	case ALGORITHM_SHA3_512: arch_sha3_256_update((struct sha3 *)d, data, len);   return 0;
+	case ALGORITHM_MD5:      arch_md5_update((struct md5 *)d, data, len);         return 0;
+	case ALGORITHM_SM3:      arch_sm3_update((struct sm3 *)d, data, len);         return 0;
+	default: return -1;
 	}
 }
 
-static inline void
+static inline int
 digest_final(struct digest *d, u8 *out)
 {
 	switch (d->algo) {
-	case ALGORITHM_SHA1_160: arch_sha1_160_final((struct sha1 *)d, out);   return;
-	case ALGORITHM_SHA2_224: arch_sha2_224_final((struct sha256 *)d, out); return;
-	case ALGORITHM_SHA2_256: arch_sha2_256_final((struct sha256 *)d, out); return;
-	case ALGORITHM_SHA2_384: arch_sha2_384_final((struct sha512 *)d, out); return;
-	case ALGORITHM_SHA2_512: arch_sha2_512_final((struct sha512 *)d, out); return;
+	case ALGORITHM_SHA1_160: arch_sha1_160_final((struct sha1 *)d, out);   return 0;
+	case ALGORITHM_SHA2_224: arch_sha2_224_final((struct sha256 *)d, out); return 0;
+	case ALGORITHM_SHA2_256: arch_sha2_256_final((struct sha256 *)d, out); return 0;
+	case ALGORITHM_SHA2_384: arch_sha2_384_final((struct sha512 *)d, out); return 0;
+	case ALGORITHM_SHA2_512: arch_sha2_512_final((struct sha512 *)d, out); return 0;
 	case ALGORITHM_SHA3_224:
 	case ALGORITHM_SHA3_256:
 	case ALGORITHM_SHA3_384:
-	case ALGORITHM_SHA3_512: arch_sha3_256_final((struct sha3 *)d, out);   return;
-	case ALGORITHM_MD5:      arch_md5_final((struct md5 *)d, out);         return;
-	case ALGORITHM_SM3:      arch_sm3_final((struct sm3 *)d, out);         return;
-	default: return;
+	case ALGORITHM_SHA3_512: arch_sha3_256_final((struct sha3 *)d, out);   return 0;
+	case ALGORITHM_MD5:      arch_md5_final((struct md5 *)d, out);         return 0;
+	case ALGORITHM_SM3:      arch_sm3_final((struct sm3 *)d, out);         return 0;
+	default: return -1;
 	}
 }
 
@@ -326,6 +364,10 @@ digest_final(struct digest *d, u8 *out)
  * dispatch loop free of the bounds compare). Note the indirect jump itself
  * still uses the CPU's indirect-branch predictor and can mispredict on a mixed
  * workload.
+ *
+ * Being statements they return nothing: with an algorithm this build does not
+ * have they do nothing and |_out| keeps what it held. Ask digest_available()
+ * first where the id is not known to be one it has.
  */
 
 #define digest_init_ct(_digest, _algo) do { \
