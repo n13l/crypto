@@ -295,7 +295,7 @@ test_doc_visitor(void **state)
 {
 	static const u8 two[] = { 0x02, 0x01, 0x05, 0x02, 0x01, 0x07 };
 	struct { int before; struct asn1_doc doc; int after; } kept;
-	struct asn1_doc doc, inner;
+	struct asn1_doc doc, inner = { .err = 0 };
 	const u8 *der, *at = NULL, *in = NULL;
 	unsigned int err, i, ran = 0, opened = 0;
 	size_t bytes = 0, len;
@@ -555,7 +555,7 @@ test_end(void **state)
 		0x30, 0x06, 0x02, 0x01, 0x01, 0x02, 0x01, 0x02, 0x05, 0x00,
 	};
 	const u8 *der = at_end(text, sizeof(text));
-	struct asn1_doc doc, inner;
+	struct asn1_doc doc, inner = { .err = 0 };
 	unsigned int ran = 0, i;
 	s64 sum = 0;
 	int r;

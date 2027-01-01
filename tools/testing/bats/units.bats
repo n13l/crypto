@@ -192,6 +192,10 @@ indirect() {
         /^[0-9a-f]+ <[^>]+>:$/ { fn = substr($2, 2, length($2) - 3); p1 = p2 = p3 = cur = ""; next }
         !isf[fn] || (want != "" && fn !~ want) { next }
         { p3 = p2; p2 = p1; p1 = cur; cur = $0 }
+        # s390, which returns with br %r14, calls nothing with basr to %r0,
+        # and jumps through a table with b and two registers
+        /\tbr\t%r14[ \t]*$/ { next }
+        /\tbasr\t%r[0-9]+,%r[1-9]/ { print fn; next }
         # aarch64, with its pointer-authenticating forms, and x86
         /\t(blr|blraa|blrab|blraaz|blrabz)\t/ || /\tcall[a-z]*[ \t]+\*/ { print fn; next }
         /\t(br|braa|brab|braaz|brabz)\t/ {
@@ -241,17 +245,26 @@ probes() {
 # Where nothing can be loaded the library itself calls through no pointer:
 # what an algorithm is built over it calls by name - an HMAC its digest, a
 # hybrid group its curve and its ML-KEM. The one call that is left is an
-# enumeration of the registry calling the function it was given.
+# enumeration of the registry calling the function it was given. transform/ is
+# not looked at: it has no algorithms to dispatch to, and what it calls through
+# a pointer is its caller's, the allocators of HPACK, QPACK and yyjson.
 @test "static: the library calls through no pointer where nothing is loaded" {
-    local bin lib found
+    local bin dir lib found
     bin="$(unit_bin test_static)"
     [ -n "${bin}" ] || skip "not built (make test)"
     [ -n "$(probes "${bin}" main)" ] || skip "no objdump that reads this build"
     [ -z "$(probes "${bin}" dispatch_)" ] || skip "modules can be loaded: the registries dispatch"
-    lib="$(dirname "${bin}")/../../../../modules/built-in.o"
-    [ -f "${lib}" ] || skip "no library beside the test"
+    dir="$(dirname "${bin}")/../../../../modules"
+    [ -f "${dir}/digest/built-in.o" ] || skip "no library beside the test"
 
-    found="$(indirect "${lib}" | grep -v -x -e crypto_group_enum || true)"
+    found="$(
+        for lib in "${dir}"/*.o "${dir}"/*/built-in.o; do
+            case "${lib}" in
+            "${dir}/built-in.o" | "${dir}/transform/"*) continue ;;
+            esac
+            [ -f "${lib}" ] && indirect "${lib}"
+        done | grep -v -x -e crypto_group_enum | sort -u || true
+    )"
     if [ -n "${found}" ]; then
         echo "through a register: ${found}" >&3
     fi
