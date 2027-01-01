@@ -16,7 +16,7 @@
  *
  * Built as one translation unit (mlkem.c), so every mlkem-native symbol has
  * internal linkage. The namespace prefix has to stay "mlkem": the assembly
- * names its functions mlkem_ntt_avx2, mlkem_ntt_asm and so on.
+ * names its functions mlkem_ntt_avx2_asm, mlkem_ntt_aarch64_asm and so on.
  */
 #ifndef MLK_CONFIG_H
 #define MLK_CONFIG_H
@@ -56,6 +56,10 @@
 #include "../../../group/random.h"
 
 /*
+ * mlkem-native asks before each call into its assembly and runs portable C for
+ * what is declined here, without a word: a capability it starts to ask about
+ * has to be added. NEON is in every ARMv8-A core.
+ *
  * The x86_64 backend is AVX2 code that also uses pext and popcnt (the
  * rejection sampler), so it asks for AVX2, BMI2 and POPCNT, and for the OS to
  * save the ymm registers. Everything it declines runs in portable C.
@@ -96,13 +100,16 @@ static MLK_INLINE int
 mlk_sys_check_capability(mlk_sys_cap cap)
 {
 #if defined(MLKEM_NATIVE_X86_64)
-	if (cap == MLK_SYS_CAP_AVX2) {
+	if (cap == MLK_SYS_CAP_X86_64_AVX2) {
 #if defined(MLKEM_X86_CPUID)
 		return mlkem_x86_avx2();
 #else
 		return 1;
 #endif
 	}
+#elif defined(MLKEM_NATIVE_AARCH64)
+	if (cap == MLK_SYS_CAP_AARCH64_NEON)
+		return 1;
 #endif
 	(void)cap;
 	return 0;
@@ -114,12 +121,11 @@ mlk_zeroize(void *ptr, size_t len)
 	crypto_cleanse(ptr, len);
 }
 
-static MLK_INLINE void
+/* nonzero, and no key or encapsulation is made, where there is no entropy */
+static MLK_INLINE int
 mlk_randombytes(void *ptr, size_t len)
 {
-	/* a key or an encapsulation from no entropy is worse than none */
-	if (group_random((u8 *)ptr, (unsigned int)len))
-		__builtin_trap();
+	return group_random((u8 *)ptr, (unsigned int)len) ? -1 : 0;
 }
 #endif /* !__ASSEMBLER__ */
 

@@ -29,8 +29,44 @@ typedef struct {
 
 /* AES-NI / ARMv8 block-cipher primitives. Both architectures export the same
  * aes_hw_* names. set_*_key return 0 on success. */
+#if defined(__x86_64__)
+/*
+ * Two routines for the same schedule: "base" uses aeskeygenassist, "alt"
+ * aesenclast and pshufb, which is faster on a CPU with AVX that is not one of
+ * the AMD XOP ones. Choosing is the caller's job, and the choice here is the
+ * one aws-lc makes (crypto/fipsmodule/aes/internal.h).
+ */
+int aes_hw_set_encrypt_key_base(const uint8_t *user_key, int bits,
+				AES_KEY *key);
+int aes_hw_set_encrypt_key_alt(const uint8_t *user_key, int bits, AES_KEY *key);
+void aes_hw_encrypt_key_to_decrypt_key(AES_KEY *key);
+
+/* modules/cpu/x86/ossl/cap.c; word 1 is CPUID leaf 1 ECX, with bit 11 for XOP */
+extern unsigned int OPENSSL_ia32cap_P[8];
+
+static inline int
+aes_hw_set_encrypt_key(const uint8_t *user_key, int bits, AES_KEY *key)
+{
+	const unsigned int avx = 1u << 28, xop = 1u << 11;
+
+	if ((OPENSSL_ia32cap_P[1] & (avx | xop)) == avx)
+		return aes_hw_set_encrypt_key_alt(user_key, bits, key);
+	return aes_hw_set_encrypt_key_base(user_key, bits, key);
+}
+
+static inline int
+aes_hw_set_decrypt_key(const uint8_t *user_key, int bits, AES_KEY *key)
+{
+	int rv = aes_hw_set_encrypt_key(user_key, bits, key);
+
+	if (rv == 0)
+		aes_hw_encrypt_key_to_decrypt_key(key);
+	return rv;
+}
+#else
 int aes_hw_set_encrypt_key(const uint8_t *user_key, int bits, AES_KEY *key);
 int aes_hw_set_decrypt_key(const uint8_t *user_key, int bits, AES_KEY *key);
+#endif
 void aes_hw_encrypt(const uint8_t *in, uint8_t *out, const AES_KEY *key);
 void aes_hw_cbc_encrypt(const uint8_t *in, uint8_t *out, size_t length,
 			const AES_KEY *key, uint8_t *ivec, int enc);

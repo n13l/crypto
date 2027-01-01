@@ -257,6 +257,11 @@ nesting limit, the writer, JSON Pointer, non-standard input and the rest — is
 set with that transform, under "Crypto modules" → "Transforms"
 (`CONFIG_CRYPTO_TRANSFORM_JSON`, off by default).
 
+`tools/update-vendor.sh` moves aws-lc, OpenSSL, rustls and yyjson to their
+latest upstream release, and `--check` says what it would do. A pin that is
+ahead of the latest release is left alone unless `--force` is given. It changes
+the checkouts only: testing and committing the new pins is up to you.
+
 ## ASN.1
 
 `crypto/asn1.h` reads DER the way `crypto/json.h` reads JSON: the schema is

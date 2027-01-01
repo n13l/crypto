@@ -5,11 +5,21 @@ MLKEM_SRC := $(srctree)/vendor/aws-lc/crypto/fipsmodule/ml_kem
 MLKEM_DIR := $(srctree)/$(CRYPTO_DIR)/modules/kem/mlkem/aws
 S2N_INC   := $(srctree)/vendor/aws-lc/third_party/s2n-bignum/s2n-bignum-imported/include
 
-MLKEM_ASM := intt.o ntt.o mulcache_compute.o nttfrombytes.o ntttobytes.o \
-	nttunpack.o reduce.o tomont.o rej_uniform_asm.o \
-	polyvec_basemul_acc_montgomery_cached_asm_k2.o \
-	polyvec_basemul_acc_montgomery_cached_asm_k3.o \
-	polyvec_basemul_acc_montgomery_cached_asm_k4.o
+MLKEM_ASM := mlkem_intt_avx2_asm.o mlkem_ntt_avx2_asm.o \
+	mlkem_nttfrombytes_avx2_asm.o mlkem_ntttobytes_avx2_asm.o \
+	mlkem_nttunpack_avx2_asm.o mlkem_poly_compress_d10_avx2_asm.o \
+	mlkem_poly_compress_d11_avx2_asm.o mlkem_poly_compress_d4_avx2_asm.o \
+	mlkem_poly_compress_d5_avx2_asm.o \
+	mlkem_poly_decompress_d10_avx2_asm.o \
+	mlkem_poly_decompress_d11_avx2_asm.o \
+	mlkem_poly_decompress_d4_avx2_asm.o \
+	mlkem_poly_decompress_d5_avx2_asm.o \
+	mlkem_poly_mulcache_compute_avx2_asm.o \
+	mlkem_polyvec_basemul_acc_montgomery_cached_k2_avx2_asm.o \
+	mlkem_polyvec_basemul_acc_montgomery_cached_k3_avx2_asm.o \
+	mlkem_polyvec_basemul_acc_montgomery_cached_k4_avx2_asm.o \
+	mlkem_reduce_avx2_asm.o mlkem_rej_uniform_avx2_asm.o \
+	mlkem_tomont_avx2_asm.o
 
 obj-$(CONFIG_CRYPTO_KEM_MLKEM_AWS_X86_64) += mlkem.o keccak.o $(MLKEM_ASM)
 
