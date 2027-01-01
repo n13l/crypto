@@ -444,4 +444,28 @@ config CRYPTO_TRANSFORM_ASN1_TRACE
 
 	  If unsure, say N.
 
+config CRYPTO_TRANSFORM_X509
+	bool "X.509 certificates (RFC 5280)"
+	select CRYPTO_TRANSFORM_ASN1
+	default n
+	help
+	  What <crypto/x509.h> stands on: a certificate, checked whole and then
+	  asked for its parts by name, with visitors like the ones of
+	  <crypto/asn1.h> that it is written with.
+
+	  Checked means that it is a certificate: RFC 5280 4.1 as DER, the
+	  names and the list of extensions included. Nothing here verifies a
+	  signature, follows a chain, matches a name or reads a clock. What it
+	  does insist on is that a critical extension the caller never asked
+	  for refuses the certificate, unless the caller says otherwise.
+
+	  About 16 KB of text (arm64, -O3), beside the ASN.1 module it
+	  selects. It allocates nothing, keeps no state and needs no C library.
+	  The trace of the ASN.1 visitors, if that is built, is of the ones a
+	  caller writes and not of the ones in here.
+
+	  Nothing in this tree calls it. Enable it with whatever does.
+
+	  If unsure, say N.
+
 endmenu

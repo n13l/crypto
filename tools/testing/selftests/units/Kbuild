@@ -46,6 +46,12 @@
 #              OpenSSL wrote, whole, cut short and damaged, all of it against
 #              a guard page like test_wire.
 #
+#   test_x509  the X.509 visitors (crypto/x509.h, modules/transform/x509):
+#              every field of certificates OpenSSL wrote, one certificate for
+#              each thing that is refused, the critical extensions nobody
+#              asked for, and the first kind again cut short at every byte and
+#              with every bit flipped, against a guard page like test_wire.
+#
 # Makefile.build makes the directories obj-y needs; those of a test are ours.
 _dummy := $(shell mkdir -p $(obj)/cipher $(obj)/transform)
 
@@ -104,6 +110,10 @@ CMOCKA_LIBS_test_qpack = $(CRYPTO_MODULES)/built-in.o
 cmockatest-y += test_asn1
 test_asn1-y := transform/asn1.o
 CMOCKA_LIBS_test_asn1 = $(CRYPTO_MODULES)/built-in.o
+# crypto/x509.h likewise, with the ASN.1 module it is written with.
+cmockatest-y += test_x509
+test_x509-y := transform/x509.o
+CMOCKA_LIBS_test_x509 = $(CRYPTO_MODULES)/built-in.o
 
 # crypto/json.h, over yyjson. Off by default like the two above and compiled in
 # the same way where the archive lacks it, as transform/yyjson.o: yyjson keeps

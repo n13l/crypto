@@ -229,7 +229,8 @@ modules/         algorithm implementations (static or dynamic)
   prf/           pseudo-random functions
   kem/           key encapsulation (ML-KEM)
   group/         TLS key-exchange groups, ECDHE and ML-KEM hybrids
-  transform/     encodings and file formats: HPACK, QPACK, JSON, ASN.1, TLS key log
+  transform/     encodings and file formats: HPACK, QPACK, JSON, ASN.1, X.509,
+                 TLS key log
 arch/            architecture-specific support (x86, arm64, ...)
 hpc/             high-performance computing primitives (compiler, memory, data structures)
 vendor/          third-party sources (aws-lc, OpenSSL, rustls, yyjson) and their options
@@ -273,9 +274,9 @@ runs when that element is next.
 struct asn1_doc doc;
 
 VISIT_ASN1_DOC(doc, sig, len, {
-        REQUIRE_ASN1_SEQ(doc, seq, {            /* Ecdsa-Sig-Value */
-                REQUIRE_ASN1_BIGNUM(seq, r, rlen, { ... });
-                REQUIRE_ASN1_BIGNUM(seq, s, slen, { ... });
+        VISIT_ASN1_SEQ(doc, seq, {              /* Ecdsa-Sig-Value */
+                VISIT_ASN1_BIGNUM(seq, r, rlen, { ... });
+                VISIT_ASN1_BIGNUM(seq, s, slen, { ... });
         });
 });
 if (doc.err)
@@ -296,16 +297,93 @@ A block that means to leave the rest, the extensions of a type that may grow
 or members it has no use for, says so with `ASN1_SKIP_REST(seq)`.
 
 It is a header of inline functions and macros: no callbacks, no allocation, no
-copies, and nothing to link. A `VISIT_ASN1_*` visitor is for a member that may
-be absent, its `REQUIRE_ASN1_*` twin for one that may not; the first thing
-wrong with a document is kept, in the document. Only DER is read. BER's other
-ways of writing the same value are refused, not tolerated.
+copies, and nothing to link. `VISIT_ASN1_*` is for a member that has to be
+there, and its `VISIT_ASN1_*_OPTIONAL` twin for one that may be absent, as the
+schema in an RFC writes it; the first thing wrong with a document is kept, in
+the document. Only DER is read. BER's other ways of writing the same value are
+refused, not tolerated. `crypto/json.h` has no such pair: a key that is absent
+is a block that does not run.
+
+A block that would only assign need not be written. `ASN1_INT` and its like
+put the value into a variable or a member of a structure, whatever its integer
+type, and one that does not fit fails the document instead of being cut short.
+With `_OPTIONAL` an absent element leaves the target as it was, which is how a
+DEFAULT is written:
+
+```c
+key->version = 1;
+VISIT_ASN1_SEQ(doc, seq, {
+        ASN1_INT_OPTIONAL(seq, key->version);
+        ASN1_BIGNUM(seq, key->n, key->n_len);
+});
+```
+
+What has to hold beyond the schema goes last, a condition and a code of the
+caller's own, from `ASN1_E_CALLER` on. When the condition is false the document
+fails at that element, and `doc.err` is the code, or `ASN1_E_REFUSED` without
+one. `ASN1_ENSURE` is the same for what takes more than one element to tell:
+
+```c
+ASN1_INT(seq, key->version, key->version <= 2, E_VERSION);
+ASN1_BIGNUM(seq, r, r_len, r_len > 1 || r[0], E_ZERO);  /* may be 0 otherwise */
+ASN1_BIGNUM(seq, s, s_len, s_len > 1 || s[0], E_ZERO);
+ASN1_ENSURE(seq, r_len <= size && s_len <= size, E_SIZE);
+```
+
+Neither evaluates its condition once the document has failed, so nothing is
+read that a missing element left unset.
 
 What is too large to inline — `asn1_check()` for a whole document, times, and
 OIDs and elements as text — is the transform module
 (`CONFIG_CRYPTO_TRANSFORM_ASN1`, off by default, about 5 KB, no libc).
 `tools/testing/perf/asn1` times the visitors against a callback walk of the
 same certificate.
+
+## X.509
+
+`crypto/x509.h` is the same interface for a certificate, over `crypto/asn1.h`.
+The parts of a certificate have names, so it is asked by name, in any order:
+
+```c
+struct x509_doc doc;
+
+VISIT_X509_DOC(doc, der, len, {
+        VISIT_X509_VALIDITY(doc, from, until, {
+                if (now < from || now > until)
+                        X509_FAIL(doc);
+        });
+        VISIT_X509_KEY_USAGE(doc, usage, {
+                if (!(usage & X509_KU_DIGITAL_SIGNATURE))
+                        X509_FAIL(doc);
+        });
+        VISIT_X509_ALT_NAME_OPTIONAL(doc, type, val, size, { ... });
+        VISIT_X509_KEY(doc, key, size, { ... });
+});
+if (doc.err)
+        return -EBADMSG;
+```
+
+The block runs only on what is a certificate, checked whole, names and the list
+of extensions included. Where it ends, a critical extension it did not ask for
+fails the document (`X509_E_CRITICAL`), which is what RFC 5280 wants of a reader
+that does not know one; `X509_SKIP_CRITICAL(doc)` leaves them to somebody else.
+An extension that is asked for and absent fails it too, unless the visitor is
+the `_OPTIONAL` one. An extension without a visitor of its own is read with
+`VISIT_X509_EXT` and the visitors of `crypto/asn1.h`. Without `VISIT_` they
+assign instead, as there: `X509_VALIDITY(doc, from, until)`.
+
+What a caller accepts is its policy, and it is written the same two ways:
+
+```c
+X509_VALIDITY(doc, from, until, now >= from && now <= until, E_EXPIRED);
+X509_ENSURE(doc, until - from <= 398 * 86400, E_LIFETIME);
+```
+
+The header itself reads and does not decide: no signature is verified, no chain
+is followed, no host name is matched and no clock is read. PEM, CRLs and
+requests are not read either. It is a transform module too
+(`CONFIG_CRYPTO_TRANSFORM_X509`, off by default, about 16 KB, no allocation, no
+libc).
 
 ## Testing What Is Logged
 
@@ -321,9 +399,9 @@ line in that buffer, and the test compares it event by event.
 static char logged[1024];
 
 log_capture(logged, sizeof(logged));
-REQUIRE_ASN1_SEQ(doc, seq, {
+VISIT_ASN1_SEQ(doc, seq, {
         assert_logged(TRACED("asn1 SEQUENCE(29)\n"));
-        REQUIRE_ASN1_OID(seq, oid, size, { });
+        VISIT_ASN1_OID(seq, oid, size, { });
         assert_logged(TRACED("asn1 OBJECT IDENTIFIER(3) 2.5.4.3\n"));
 });
 log_release();

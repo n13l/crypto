@@ -47,11 +47,11 @@ __BEGIN_DECLS
  *   struct asn1_doc doc;
  *
  *   VISIT_ASN1_DOC(doc, sig, len, {
- *           REQUIRE_ASN1_SEQ(doc, seq, {         Ecdsa-Sig-Value ::= SEQUENCE {
- *                   REQUIRE_ASN1_BIGNUM(seq, r, rlen, {      r INTEGER,
+ *           VISIT_ASN1_SEQ(doc, seq, {           Ecdsa-Sig-Value ::= SEQUENCE {
+ *                   VISIT_ASN1_BIGNUM(seq, r, rlen, {        r INTEGER,
  *                           ...                              s INTEGER }
  *                   });
- *                   REQUIRE_ASN1_BIGNUM(seq, s, slen, {
+ *                   VISIT_ASN1_BIGNUM(seq, s, slen, {
  *                           ...
  *                   });
  *           });
@@ -60,13 +60,18 @@ __BEGIN_DECLS
  *           return -EBADMSG;
  *
  * That is the whole of a schema, the document being the outermost visitor of
- * it. A member it requires is REQUIRE_ASN1_*(), and the document fails without
- * it. One that is OPTIONAL or has a DEFAULT is VISIT_ASN1_*(), whose block
- * does not run. A CHOICE is its alternatives one after the other, of which one
- * runs. SEQUENCE OF is VISIT_ASN1_ARRAY(). A visitor of an element is also an
- * expression, 1 when its block ran and 0 when not. The document's is worth
- * nothing: what was wrong with a document is kept in the document, doc.err,
- * 0 for nothing, and doc.at, the element it was wrong at.
+ * it. It reads as the one in the RFC does. A member is VISIT_ASN1_*(), and the
+ * document fails without it. One that is OPTIONAL or has a DEFAULT says so,
+ * VISIT_ASN1_*_OPTIONAL(), and when it is absent its block does not run. A
+ * CHOICE is its alternatives one after the other, each of them _OPTIONAL, of
+ * which one runs. SEQUENCE OF is VISIT_ASN1_ARRAY(). A visitor of an element is
+ * also an expression, 1 when its block ran and 0 when not. The document's is
+ * worth nothing: what was wrong with a document is kept in the document,
+ * doc.err, 0 for nothing, and doc.at, the element it was wrong at.
+ *
+ * A block that would only assign what it is handed need not be written:
+ * ASN1_INT(seq, key->version) and its like assign it, to a variable or a
+ * member of whatever integer type, and fail the document when it does not fit.
  *
  * What it costs. Nothing is built, allocated or copied: a cursor is two
  * pointers into the caller's bytes and one to its document, and what a block
@@ -97,8 +102,9 @@ __BEGIN_DECLS
  * empty, so walks over it end; and it is asked for once, at the end, of the
  * document: doc.err. Until then the blocks may have run on a document that is
  * about to be refused, so what they collected is not to be used before. A
- * required member that is absent, something left where a block ends, and
- * ASN1_FAIL(), which is the caller's own objection, fail it the same way.
+ * member that is absent and was not _OPTIONAL, something left where a block
+ * ends, and ASN1_FAIL(), which is the caller's own objection, fail it the
+ * same way.
  *
  * What is read is DER and only DER: lengths definite, in the one shortest
  * form, of at most four bytes; tag numbers up to 30. BER's other spellings of
@@ -114,7 +120,7 @@ __BEGIN_DECLS
 #define ASN1_BIT_STRING		0x03
 #define ASN1_OCTET_STRING	0x04
 #define ASN1_NULL		0x05
-#define ASN1_OID		0x06
+#define ASN1_OBJECT_IDENTIFIER	0x06
 #define ASN1_ENUMERATED		0x0a
 #define ASN1_UTF8_STRING	0x0c
 #define ASN1_NUMERIC_STRING	0x12
@@ -140,11 +146,12 @@ __BEGIN_DECLS
 #define ASN1_E_LENGTH		2	/* a length DER does not write        */
 #define ASN1_E_TAG		3	/* an identifier that is not DER's    */
 #define ASN1_E_VALUE		4	/* contents that are not of the type  */
-#define ASN1_E_RANGE		5	/* an INTEGER that does not fit       */
+#define ASN1_E_RANGE		5	/* a value that does not fit          */
 #define ASN1_E_TRAILING		6	/* a block ended with something left  */
-#define ASN1_E_MISSING		7	/* REQUIRE_ASN1_*(), and no member   */
+#define ASN1_E_MISSING		7	/* no member, and not _OPTIONAL       */
 #define ASN1_E_REFUSED		8	/* ASN1_FAIL(): the caller's reasons  */
 #define ASN1_E_DEPTH		9	/* asn1_check(): nested too deep      */
+#define ASN1_E_CALLER		256	/* from here on: ASN1_ENSURE()'s      */
 
 struct asn1_doc;
 
@@ -324,6 +331,13 @@ asn1_refuse(struct asn1 *c)
 	return asn1_fail(c, c->p, ASN1_E_REFUSED);
 }
 
+/* for a reason of the caller's, which has to be one: 0 would be none */
+static inline int
+asn1_fail_why(struct asn1 *c, const u8 *at, unsigned int code)
+{
+	return asn1_fail(c, at, code ? code : ASN1_E_REFUSED);
+}
+
 /* nothing may be left: a SEQUENCE that has been read to its end */
 static inline int
 asn1_end(struct asn1 *c)
@@ -386,6 +400,26 @@ asn1_get_num(struct asn1 *c, unsigned int tag, s64 *num)
 	for (i = 0; i < n; i++)
 		x = x << 8 | v.p[i];
 	*num = (s64)x;
+	return 1;
+}
+
+/* the same for a u64, which has room for what an s64 has for the sign */
+static inline int
+asn1_get_u64(struct asn1 *c, unsigned int tag, u64 *num)
+{
+	const u8 *at = c->p;
+	struct asn1 v;
+	u64 x = 0;
+
+	if (!asn1_get(c, tag, &v))
+		return 0;
+	if (unlikely(!asn1_int_ok(v.p, (size_t)(v.e - v.p))))
+		return asn1_fail(c, at, ASN1_E_VALUE);
+	if (unlikely((v.p[0] & 0x80) || v.e - v.p > 8 + !v.p[0]))
+		return asn1_fail(c, at, ASN1_E_RANGE);
+	for (; v.p < v.e; v.p++)
+		x = x << 8 | v.p[0];
+	*num = x;
 	return 1;
 }
 
@@ -505,7 +539,7 @@ asn1_get_oid(struct asn1 *c, const u8 **oid, size_t *size)
 {
 	const u8 *at = c->p;
 
-	if (!asn1_get_buf(c, ASN1_OID, oid, size))
+	if (!asn1_get_buf(c, ASN1_OBJECT_IDENTIFIER, oid, size))
 		return 0;
 	if (unlikely(!asn1_oid_ok(*oid, *size)))
 		return asn1_fail(c, at, ASN1_E_VALUE);
@@ -672,6 +706,35 @@ asn1_open(struct asn1_doc *doc, const void *pdu, size_t bytes)
 /* fail the document for a reason of the caller's own: what it read is DER
  * and is still not acceptable */
 #define ASN1_FAIL(cur) asn1_refuse(ASN1_CUR(cur))
+/*
+ * What has to hold of what was read, and the reason when it does not: with
+ * @cond false the document fails with @code, as doc.err.
+ *
+ *   #define E_KEY_SIZE	(ASN1_E_CALLER + 0)
+ *   #define E_EXPONENT	(ASN1_E_CALLER + 1)
+ *
+ *   ASN1_BIGNUM(seq, n, n_len);
+ *   ASN1_INT(seq, e);
+ *   ASN1_ENSURE(seq, n_len >= 256, E_KEY_SIZE);
+ *   ASN1_ENSURE(seq, e >= 65537 && (e & 1), E_EXPONENT);
+ *
+ * It says what is accepted and not what is refused, so a case that was not
+ * thought of is refused. It is an expression, 1 when @cond holds. Once the
+ * document has failed @cond is not evaluated and it is 0, so what an element
+ * that was missing should have set is not read, and the first reason is the
+ * one kept.
+ *
+ * It is checked where it is written. One in the block of an _OPTIONAL visitor,
+ * or of a walk, is not checked when that block does not run: what has to hold
+ * of every document is written outside of them.
+ *
+ * ASN1_E_CALLER is the first code that is the caller's to give a meaning, the
+ * ones below are this header's and <crypto/x509.h>'s. 0 is no reason, and
+ * fails the document with ASN1_E_REFUSED. doc.at is the element after what was
+ * read last, as it is with ASN1_FAIL().
+ */
+#define ASN1_ENSURE(cur, cond, code) \
+	__ASN1_ENSURE(__ASN1_ID(c), cur, cond, code)
 
 /*
  * @oid of @size bytes is the OID written as a string literal, "\x2a\x86...":
@@ -712,6 +775,11 @@ asn1_open(struct asn1_doc *doc, const void *pdu, size_t bytes)
 #define __ASN1_ID(what) STR_CONCAT(__asn1_##what##_, __COUNTER__)
 #define __ASN1_TAG(c) c##_tag
 #define __ASN1_GOT(c) c##_got
+
+#define __ASN1_ENSURE(c, cur, cond, code) ({ \
+	struct asn1 *c = ASN1_CUR(cur); \
+	c->doc->err ? 0 : (cond) ? 1 : asn1_fail_why(c, c->p, (code)); \
+})
 
 /* what a visitor is worth when its element is not there */
 #define __ASN1_OPT(c) 0
@@ -771,6 +839,111 @@ asn1_open(struct asn1_doc *doc, const void *pdu, size_t bytes)
 	__ASN1_VISIT_VAL(c, miss, cur, s64 when _unused, \
 	             asn1_get_time(c, &when), __VA_ARGS__)
 
+/*
+ * The ones that assign. What an assignment is worth is what its target holds
+ * after it, in the target's type, so comparing that with what was assigned is
+ * the range check of every type, a bit-field's too, and names the target once.
+ * It leaves the top bit of sixty-four to tell: a target that is unsigned and
+ * that wide is read for with asn1_get_u64().
+ */
+#define __ASN1_FROM(c) c##_from
+#define __ASN1_VAL(c) c##_val
+#define __ASN1_LEN(c) c##_len
+#define __ASN1_CNT(c) c##_cnt
+#define __ASN1_STORE(dst, val) ((u64)((dst) = (val)) == (u64)(val))
+#define __ASN1_IS_U64(dst) \
+	(sizeof((dst) + 0) == sizeof(u64) && (__typeof__((dst) + 0))-1 > 0)
+
+/*
+ * The condition a caller may add to an assignment, and the code to fail with:
+ * nothing, or the one, or both. @fail is who fails, @on what and @at where.
+ * A condition by itself that is a constant is a code whose condition was
+ * forgotten, and would hold for every document: it does not compile.
+ */
+#ifdef __cplusplus
+#define __ASN1_VARIES(cond) \
+	static_assert(!__builtin_constant_p(cond), \
+	              "a code needs a condition before it")
+#else
+/* gcc puts off __builtin_constant_p() until it optimizes, so this is told by
+ * type: 0 times a constant is a null pointer, and of no type of its own */
+#define __ASN1_VARIES(cond) \
+	_Static_assert(sizeof(*(1 ? (void *)((long)!(cond) * 0l) : \
+	                            (int *)0)) != sizeof(int), \
+	               "a code needs a condition before it")
+#endif
+#define __ASN1_NTH(a, b, c, n, ...) n
+#define __ASN1_HOLDS(fail, on, at, ...) \
+	STR_CONCAT(__ASN1_HOLDS_, __ASN1_NTH(0, ##__VA_ARGS__, 2, 1, 0, 0)) \
+		(fail, on, at, ##__VA_ARGS__)
+#define __ASN1_HOLDS_0(fail, on, at) 1
+#define __ASN1_HOLDS_1(fail, on, at, cond) ({ \
+	__ASN1_VARIES(cond); \
+	(cond) ? 1 : fail(on, at, ASN1_E_REFUSED); \
+})
+#define __ASN1_HOLDS_2(fail, on, at, cond, code) \
+	((cond) ? 1 : fail(on, at, (code)))
+
+#define __ASN1_ASSIGN(c, miss, cur, decl, get, store, ...) ({ \
+	struct asn1 *c = ASN1_CUR(cur); \
+	const u8 *__ASN1_FROM(c) = c->p; \
+	__ASN1_AT(c); \
+	decl; \
+	(get) ? ({ \
+		__ASN1_TRACE(c); \
+		(store) ? __ASN1_HOLDS(asn1_fail_why, c, __ASN1_FROM(c), \
+		                       ##__VA_ARGS__) : \
+		          asn1_fail(c, __ASN1_FROM(c), ASN1_E_RANGE); \
+	}) : miss(c); \
+})
+#define __ASN1_ASSIGN_NUM(c, miss, cur, tag, dst, ...) \
+	__ASN1_ASSIGN(c, miss, cur, s64 __ASN1_VAL(c), \
+	              __ASN1_IS_U64(dst) ? \
+	              asn1_get_u64(c, (tag), (u64 *)&__ASN1_VAL(c)) : \
+	              asn1_get_num(c, (tag), &__ASN1_VAL(c)), \
+	              __ASN1_STORE(dst, __ASN1_VAL(c)), ##__VA_ARGS__)
+#define __ASN1_ASSIGN_BOOL(c, miss, cur, dst, ...) \
+	__ASN1_ASSIGN(c, miss, cur, int __ASN1_VAL(c), \
+	              asn1_get_bool(c, &__ASN1_VAL(c)), \
+	              __ASN1_STORE(dst, __ASN1_VAL(c)), ##__VA_ARGS__)
+#define __ASN1_ASSIGN_TIME(c, miss, cur, dst, ...) \
+	__ASN1_ASSIGN(c, miss, cur, s64 __ASN1_VAL(c), \
+	              asn1_get_time(c, &__ASN1_VAL(c)) && \
+	              (!__ASN1_IS_U64(dst) || __ASN1_VAL(c) >= 0 || \
+	               asn1_fail(c, __ASN1_FROM(c), ASN1_E_RANGE)), \
+	              __ASN1_STORE(dst, __ASN1_VAL(c)), ##__VA_ARGS__)
+#define __ASN1_ASSIGN_RUN(c, miss, cur, type, get, ptr, size, ...) \
+	__ASN1_ASSIGN(c, miss, cur, \
+	              type *__ASN1_VAL(c); size_t __ASN1_LEN(c), get, \
+	              ((ptr) = __ASN1_VAL(c), \
+	               __ASN1_STORE(size, __ASN1_LEN(c))), ##__VA_ARGS__)
+#define __ASN1_ASSIGN_BUF(c, miss, cur, tag, ptr, size, ...) \
+	__ASN1_ASSIGN_RUN(c, miss, cur, const u8, \
+	                  asn1_get_buf(c, (tag), &__ASN1_VAL(c), \
+	                               &__ASN1_LEN(c)), \
+	                  ptr, size, ##__VA_ARGS__)
+#define __ASN1_ASSIGN_BIGNUM(c, miss, cur, ptr, size, ...) \
+	__ASN1_ASSIGN_RUN(c, miss, cur, const u8, \
+	                  asn1_get_bignum(c, &__ASN1_VAL(c), &__ASN1_LEN(c)), \
+	                  ptr, size, ##__VA_ARGS__)
+#define __ASN1_ASSIGN_OID(c, miss, cur, ptr, size, ...) \
+	__ASN1_ASSIGN_RUN(c, miss, cur, const u8, \
+	                  asn1_get_oid(c, &__ASN1_VAL(c), &__ASN1_LEN(c)), \
+	                  ptr, size, ##__VA_ARGS__)
+#define __ASN1_ASSIGN_STR(c, miss, cur, ptr, size, ...) \
+	__ASN1_ASSIGN_RUN(c, miss, cur, const char, \
+	                  asn1_get_str(c, &__ASN1_VAL(c), &__ASN1_LEN(c)), \
+	                  ptr, size, ##__VA_ARGS__)
+#define __ASN1_ASSIGN_BITS(c, miss, cur, ptr, size, unused, ...) \
+	__ASN1_ASSIGN(c, miss, cur, \
+	              const u8 *__ASN1_VAL(c); size_t __ASN1_LEN(c); \
+	              unsigned int __ASN1_CNT(c), \
+	              asn1_get_bits(c, &__ASN1_VAL(c), &__ASN1_LEN(c), \
+	                            &__ASN1_CNT(c)), \
+	              ((ptr) = __ASN1_VAL(c), \
+	               __ASN1_STORE(size, __ASN1_LEN(c)) && \
+	               __ASN1_STORE(unused, __ASN1_CNT(c))), ##__VA_ARGS__)
+
 /* an element ends in the step of the loop, where continue ends it too */
 #define __VISIT_ASN1_ARRAY(c, cur, tag, obj, ...) ({ \
 	struct asn1 *c = ASN1_CUR(cur); \
@@ -800,11 +973,12 @@ asn1_open(struct asn1_doc *doc, const void *pdu, size_t bytes)
 })
 
 /*
- * Every visitor of one element comes twice. VISIT_ASN1_*() is the member that
- * may be absent: with another element next, or none, its block does not run
- * and nothing has happened. REQUIRE_ASN1_*() is the member the schema says is
- * there: without it the document fails, ASN1_E_MISSING. Both are expressions,
- * 1 when the block ran and 0 when it did not.
+ * Every visitor of one element comes twice. VISIT_ASN1_*() is the member the
+ * schema says is there: with another element next, or none, the document
+ * fails, ASN1_E_MISSING. VISIT_ASN1_*_OPTIONAL() is the one that may be
+ * absent: its block does not run and nothing has happened. What is there and
+ * is not a value of its type fails the document with either. Both are
+ * expressions, 1 when the block ran and 0 when it did not.
  */
 
 /*
@@ -819,24 +993,24 @@ asn1_open(struct asn1_doc *doc, const void *pdu, size_t bytes)
  * ASN1_LEFT(obj) of them, and nothing is asked about those.
  */
 #define VISIT_ASN1(cur, tag, obj, ...) \
-	__VISIT_ASN1(__ASN1_ID(c), __ASN1_OPT, cur, tag, obj, __VA_ARGS__)
-#define REQUIRE_ASN1(cur, tag, obj, ...) \
 	__VISIT_ASN1(__ASN1_ID(c), __ASN1_REQ, cur, tag, obj, __VA_ARGS__)
+#define VISIT_ASN1_OPTIONAL(cur, tag, obj, ...) \
+	__VISIT_ASN1(__ASN1_ID(c), __ASN1_OPT, cur, tag, obj, __VA_ARGS__)
 
 #define VISIT_ASN1_SEQ(cur, obj, ...) \
 	VISIT_ASN1(cur, ASN1_SEQUENCE, obj, __VA_ARGS__)
-#define REQUIRE_ASN1_SEQ(cur, obj, ...) \
-	REQUIRE_ASN1(cur, ASN1_SEQUENCE, obj, __VA_ARGS__)
+#define VISIT_ASN1_SEQ_OPTIONAL(cur, obj, ...) \
+	VISIT_ASN1_OPTIONAL(cur, ASN1_SEQUENCE, obj, __VA_ARGS__)
 #define VISIT_ASN1_SET(cur, obj, ...) \
 	VISIT_ASN1(cur, ASN1_SET, obj, __VA_ARGS__)
-#define REQUIRE_ASN1_SET(cur, obj, ...) \
-	REQUIRE_ASN1(cur, ASN1_SET, obj, __VA_ARGS__)
+#define VISIT_ASN1_SET_OPTIONAL(cur, obj, ...) \
+	VISIT_ASN1_OPTIONAL(cur, ASN1_SET, obj, __VA_ARGS__)
 
 /* [n] EXPLICIT: what it wraps is in @obj */
 #define VISIT_ASN1_CTX(cur, n, obj, ...) \
 	VISIT_ASN1(cur, ASN1_CTX(n), obj, __VA_ARGS__)
-#define REQUIRE_ASN1_CTX(cur, n, obj, ...) \
-	REQUIRE_ASN1(cur, ASN1_CTX(n), obj, __VA_ARGS__)
+#define VISIT_ASN1_CTX_OPTIONAL(cur, n, obj, ...) \
+	VISIT_ASN1_OPTIONAL(cur, ASN1_CTX(n), obj, __VA_ARGS__)
 
 /*
  * The next element whatever it is: @tag is declared too, and says. What was
@@ -844,15 +1018,15 @@ asn1_open(struct asn1_doc *doc, const void *pdu, size_t bytes)
  * left of @obj. That goes for VISIT_ASN1_EACH() below too.
  */
 #define VISIT_ASN1_ANY(cur, tag, obj, ...) \
-	__VISIT_ASN1_ANY(__ASN1_ID(c), __ASN1_OPT, cur, tag, obj, __VA_ARGS__)
-#define REQUIRE_ASN1_ANY(cur, tag, obj, ...) \
 	__VISIT_ASN1_ANY(__ASN1_ID(c), __ASN1_REQ, cur, tag, obj, __VA_ARGS__)
+#define VISIT_ASN1_ANY_OPTIONAL(cur, tag, obj, ...) \
+	__VISIT_ASN1_ANY(__ASN1_ID(c), __ASN1_OPT, cur, tag, obj, __VA_ARGS__)
 
 /*
  * The elements of @cur from here on while their identifier octet is @tag,
  * SEQUENCE OF and SET OF, and with VISIT_ASN1_EACH() every one that is left
  * whatever it is. The block is the body of the walk: break and continue are
- * the walk's. Neither is an expression, and there is none to require: a list
+ * the walk's. Neither is an expression, nor has it an _OPTIONAL form: a list
  * may be empty. An element of VISIT_ASN1_ARRAY() ends where the block does,
  * as one of VISIT_ASN1() does, and where continue leaves it; break leaves
  * the walk, and that element with it.
@@ -864,15 +1038,15 @@ asn1_open(struct asn1_doc *doc, const void *pdu, size_t bytes)
 
 /* the contents of an element of @tag as they are, @size bytes at @buf */
 #define VISIT_ASN1_BUF(cur, tag, buf, size, ...) \
-	__VISIT_ASN1_BUF(__ASN1_ID(c), __ASN1_OPT, cur, tag, buf, size, \
-	                 __VA_ARGS__)
-#define REQUIRE_ASN1_BUF(cur, tag, buf, size, ...) \
 	__VISIT_ASN1_BUF(__ASN1_ID(c), __ASN1_REQ, cur, tag, buf, size, \
+	                 __VA_ARGS__)
+#define VISIT_ASN1_BUF_OPTIONAL(cur, tag, buf, size, ...) \
+	__VISIT_ASN1_BUF(__ASN1_ID(c), __ASN1_OPT, cur, tag, buf, size, \
 	                 __VA_ARGS__)
 #define VISIT_ASN1_OCTETS(cur, buf, size, ...) \
 	VISIT_ASN1_BUF(cur, ASN1_OCTET_STRING, buf, size, __VA_ARGS__)
-#define REQUIRE_ASN1_OCTETS(cur, buf, size, ...) \
-	REQUIRE_ASN1_BUF(cur, ASN1_OCTET_STRING, buf, size, __VA_ARGS__)
+#define VISIT_ASN1_OCTETS_OPTIONAL(cur, buf, size, ...) \
+	VISIT_ASN1_BUF_OPTIONAL(cur, ASN1_OCTET_STRING, buf, size, __VA_ARGS__)
 
 /*
  * An INTEGER, an s64. One that is wider fails the document, ASN1_E_RANGE: it
@@ -880,16 +1054,16 @@ asn1_open(struct asn1_doc *doc, const void *pdu, size_t bytes)
  * ASN1_INTEGER a serial number, which may be anything.
  */
 #define VISIT_ASN1_INT(cur, num, ...) \
-	__VISIT_ASN1_NUM(__ASN1_ID(c), __ASN1_OPT, cur, ASN1_INTEGER, num, \
-	                 __VA_ARGS__)
-#define REQUIRE_ASN1_INT(cur, num, ...) \
 	__VISIT_ASN1_NUM(__ASN1_ID(c), __ASN1_REQ, cur, ASN1_INTEGER, num, \
 	                 __VA_ARGS__)
-#define VISIT_ASN1_ENUM(cur, num, ...) \
-	__VISIT_ASN1_NUM(__ASN1_ID(c), __ASN1_OPT, cur, ASN1_ENUMERATED, num, \
+#define VISIT_ASN1_INT_OPTIONAL(cur, num, ...) \
+	__VISIT_ASN1_NUM(__ASN1_ID(c), __ASN1_OPT, cur, ASN1_INTEGER, num, \
 	                 __VA_ARGS__)
-#define REQUIRE_ASN1_ENUM(cur, num, ...) \
+#define VISIT_ASN1_ENUM(cur, num, ...) \
 	__VISIT_ASN1_NUM(__ASN1_ID(c), __ASN1_REQ, cur, ASN1_ENUMERATED, num, \
+	                 __VA_ARGS__)
+#define VISIT_ASN1_ENUM_OPTIONAL(cur, num, ...) \
+	__VISIT_ASN1_NUM(__ASN1_ID(c), __ASN1_OPT, cur, ASN1_ENUMERATED, num, \
 	                 __VA_ARGS__)
 
 /*
@@ -898,35 +1072,35 @@ asn1_open(struct asn1_doc *doc, const void *pdu, size_t bytes)
  * document.
  */
 #define VISIT_ASN1_BIGNUM(cur, num, size, ...) \
-	__VISIT_ASN1_BIGNUM(__ASN1_ID(c), __ASN1_OPT, cur, num, size, \
-	                    __VA_ARGS__)
-#define REQUIRE_ASN1_BIGNUM(cur, num, size, ...) \
 	__VISIT_ASN1_BIGNUM(__ASN1_ID(c), __ASN1_REQ, cur, num, size, \
+	                    __VA_ARGS__)
+#define VISIT_ASN1_BIGNUM_OPTIONAL(cur, num, size, ...) \
+	__VISIT_ASN1_BIGNUM(__ASN1_ID(c), __ASN1_OPT, cur, num, size, \
 	                    __VA_ARGS__)
 
 /* @val is an int, 0 or 1 */
 #define VISIT_ASN1_BOOL(cur, val, ...) \
-	__VISIT_ASN1_BOOL(__ASN1_ID(c), __ASN1_OPT, cur, val, __VA_ARGS__)
-#define REQUIRE_ASN1_BOOL(cur, val, ...) \
 	__VISIT_ASN1_BOOL(__ASN1_ID(c), __ASN1_REQ, cur, val, __VA_ARGS__)
+#define VISIT_ASN1_BOOL_OPTIONAL(cur, val, ...) \
+	__VISIT_ASN1_BOOL(__ASN1_ID(c), __ASN1_OPT, cur, val, __VA_ARGS__)
 #define VISIT_ASN1_NULL(cur, ...) \
-	__VISIT_ASN1_NULL(__ASN1_ID(c), __ASN1_OPT, cur, __VA_ARGS__)
-#define REQUIRE_ASN1_NULL(cur, ...) \
 	__VISIT_ASN1_NULL(__ASN1_ID(c), __ASN1_REQ, cur, __VA_ARGS__)
+#define VISIT_ASN1_NULL_OPTIONAL(cur, ...) \
+	__VISIT_ASN1_NULL(__ASN1_ID(c), __ASN1_OPT, cur, __VA_ARGS__)
 
 /* @size bytes at @bits, of which the last @unused bits, 0 to 7, are not it */
 #define VISIT_ASN1_BITS(cur, bits, size, unused, ...) \
-	__VISIT_ASN1_BITS(__ASN1_ID(c), __ASN1_OPT, cur, bits, size, unused, \
-	                  __VA_ARGS__)
-#define REQUIRE_ASN1_BITS(cur, bits, size, unused, ...) \
 	__VISIT_ASN1_BITS(__ASN1_ID(c), __ASN1_REQ, cur, bits, size, unused, \
+	                  __VA_ARGS__)
+#define VISIT_ASN1_BITS_OPTIONAL(cur, bits, size, unused, ...) \
+	__VISIT_ASN1_BITS(__ASN1_ID(c), __ASN1_OPT, cur, bits, size, unused, \
 	                  __VA_ARGS__)
 
 /* the contents, to compare: ASN1_OID_IS(oid, size, "\x2a\x86\x48...") */
 #define VISIT_ASN1_OID(cur, oid, size, ...) \
-	__VISIT_ASN1_OID(__ASN1_ID(c), __ASN1_OPT, cur, oid, size, __VA_ARGS__)
-#define REQUIRE_ASN1_OID(cur, oid, size, ...) \
 	__VISIT_ASN1_OID(__ASN1_ID(c), __ASN1_REQ, cur, oid, size, __VA_ARGS__)
+#define VISIT_ASN1_OID_OPTIONAL(cur, oid, size, ...) \
+	__VISIT_ASN1_OID(__ASN1_ID(c), __ASN1_OPT, cur, oid, size, __VA_ARGS__)
 
 /*
  * A string of any of the types of ASN1_STR_TAGS, @size bytes at @str. They
@@ -934,9 +1108,9 @@ asn1_open(struct asn1_doc *doc, const void *pdu, size_t bytes)
  * checked that they are of the alphabet their type allows.
  */
 #define VISIT_ASN1_STR(cur, str, size, ...) \
-	__VISIT_ASN1_STR(__ASN1_ID(c), __ASN1_OPT, cur, str, size, __VA_ARGS__)
-#define REQUIRE_ASN1_STR(cur, str, size, ...) \
 	__VISIT_ASN1_STR(__ASN1_ID(c), __ASN1_REQ, cur, str, size, __VA_ARGS__)
+#define VISIT_ASN1_STR_OPTIONAL(cur, str, size, ...) \
+	__VISIT_ASN1_STR(__ASN1_ID(c), __ASN1_OPT, cur, str, size, __VA_ARGS__)
 
 /*
  * A UTCTime or a GeneralizedTime as an s64 of seconds since 1970, in the
@@ -944,9 +1118,103 @@ asn1_open(struct asn1_doc *doc, const void *pdu, size_t bytes)
  * asn1_time(), which CONFIG_CRYPTO_TRANSFORM_ASN1 builds.
  */
 #define VISIT_ASN1_TIME(cur, when, ...) \
-	__VISIT_ASN1_TIME(__ASN1_ID(c), __ASN1_OPT, cur, when, __VA_ARGS__)
-#define REQUIRE_ASN1_TIME(cur, when, ...) \
 	__VISIT_ASN1_TIME(__ASN1_ID(c), __ASN1_REQ, cur, when, __VA_ARGS__)
+#define VISIT_ASN1_TIME_OPTIONAL(cur, when, ...) \
+	__VISIT_ASN1_TIME(__ASN1_ID(c), __ASN1_OPT, cur, when, __VA_ARGS__)
+
+/*
+ * The same without a block, for when all it would do is assign: where
+ * VISIT_ASN1_INT() hands the value to a block, ASN1_INT(seq, n) puts it into
+ * @n, which is a variable, a member of a structure, a bit-field or ids[i++],
+ * and is evaluated once, when there is a value for it.
+ *
+ *   key->version = 1;
+ *   ASN1_INT_OPTIONAL(seq, key->version);
+ *   ASN1_BIGNUM(seq, key->n, key->n_len);
+ *
+ * They come in the same two forms and are worth the same. A plain one fails
+ * the document when the element is absent. An _OPTIONAL one leaves what it
+ * was given alone, so what is in there before is the DEFAULT of the schema.
+ *
+ * What is assigned to is of the caller's type, any integer there is, and what
+ * it can hold is the range: a value that does not fit it fails the document,
+ * ASN1_E_RANGE, and is not cut short. A u64 takes all of its range, and no
+ * unsigned type takes a negative number. That holds for the @size of bytes
+ * too. Like anything a block collects it is good when doc.err is 0, and not
+ * before.
+ *
+ * Bytes are not copied: a pointer into the document is what is assigned, and
+ * it lives as long as the document's bytes do.
+ *
+ * What the value has to be besides goes last, a condition and the reason when
+ * it does not hold, as the schema has its (1..MAX):
+ *
+ *   ASN1_INT(seq, key->version, key->version <= 2, E_VERSION);
+ *   ASN1_BIGNUM(seq, r, r_len, r_len > 1 || r[0]);
+ *
+ * The condition is evaluated after the assignment, and when it is false the
+ * document fails at that element, with the code, or with ASN1_E_REFUSED where
+ * none is given. It is ASN1_ENSURE() for one element, with the codes that has;
+ * but it is about the element, so the default that an absent _OPTIONAL one
+ * leaves in place is not held to it, and with ASN1_ENSURE() after it is.
+ */
+#define ASN1_INT(cur, dst, ...) \
+	__ASN1_ASSIGN_NUM(__ASN1_ID(c), __ASN1_REQ, cur, ASN1_INTEGER, dst, \
+	                  ##__VA_ARGS__)
+#define ASN1_INT_OPTIONAL(cur, dst, ...) \
+	__ASN1_ASSIGN_NUM(__ASN1_ID(c), __ASN1_OPT, cur, ASN1_INTEGER, dst, \
+	                  ##__VA_ARGS__)
+#define ASN1_ENUM(cur, dst, ...) \
+	__ASN1_ASSIGN_NUM(__ASN1_ID(c), __ASN1_REQ, cur, ASN1_ENUMERATED, dst, \
+	                  ##__VA_ARGS__)
+#define ASN1_ENUM_OPTIONAL(cur, dst, ...) \
+	__ASN1_ASSIGN_NUM(__ASN1_ID(c), __ASN1_OPT, cur, ASN1_ENUMERATED, dst, \
+	                  ##__VA_ARGS__)
+/* 0 or 1 */
+#define ASN1_BOOL(cur, dst, ...) \
+	__ASN1_ASSIGN_BOOL(__ASN1_ID(c), __ASN1_REQ, cur, dst, ##__VA_ARGS__)
+#define ASN1_BOOL_OPTIONAL(cur, dst, ...) \
+	__ASN1_ASSIGN_BOOL(__ASN1_ID(c), __ASN1_OPT, cur, dst, ##__VA_ARGS__)
+/* seconds since 1970, a time_t or an s64 */
+#define ASN1_TIME(cur, dst, ...) \
+	__ASN1_ASSIGN_TIME(__ASN1_ID(c), __ASN1_REQ, cur, dst, ##__VA_ARGS__)
+#define ASN1_TIME_OPTIONAL(cur, dst, ...) \
+	__ASN1_ASSIGN_TIME(__ASN1_ID(c), __ASN1_OPT, cur, dst, ##__VA_ARGS__)
+/* @ptr to the bytes and @size of them, as the visitors hand them out */
+#define ASN1_BUF(cur, tag, ptr, size, ...) \
+	__ASN1_ASSIGN_BUF(__ASN1_ID(c), __ASN1_REQ, cur, tag, ptr, size, \
+	                  ##__VA_ARGS__)
+#define ASN1_BUF_OPTIONAL(cur, tag, ptr, size, ...) \
+	__ASN1_ASSIGN_BUF(__ASN1_ID(c), __ASN1_OPT, cur, tag, ptr, size, \
+	                  ##__VA_ARGS__)
+#define ASN1_OCTETS(cur, ptr, size, ...) \
+	ASN1_BUF(cur, ASN1_OCTET_STRING, ptr, size, ##__VA_ARGS__)
+#define ASN1_OCTETS_OPTIONAL(cur, ptr, size, ...) \
+	ASN1_BUF_OPTIONAL(cur, ASN1_OCTET_STRING, ptr, size, ##__VA_ARGS__)
+#define ASN1_BIGNUM(cur, ptr, size, ...) \
+	__ASN1_ASSIGN_BIGNUM(__ASN1_ID(c), __ASN1_REQ, cur, ptr, size, \
+	                     ##__VA_ARGS__)
+#define ASN1_BIGNUM_OPTIONAL(cur, ptr, size, ...) \
+	__ASN1_ASSIGN_BIGNUM(__ASN1_ID(c), __ASN1_OPT, cur, ptr, size, \
+	                     ##__VA_ARGS__)
+#define ASN1_OID(cur, ptr, size, ...) \
+	__ASN1_ASSIGN_OID(__ASN1_ID(c), __ASN1_REQ, cur, ptr, size, \
+	                  ##__VA_ARGS__)
+#define ASN1_OID_OPTIONAL(cur, ptr, size, ...) \
+	__ASN1_ASSIGN_OID(__ASN1_ID(c), __ASN1_OPT, cur, ptr, size, \
+	                  ##__VA_ARGS__)
+#define ASN1_STR(cur, ptr, size, ...) \
+	__ASN1_ASSIGN_STR(__ASN1_ID(c), __ASN1_REQ, cur, ptr, size, \
+	                  ##__VA_ARGS__)
+#define ASN1_STR_OPTIONAL(cur, ptr, size, ...) \
+	__ASN1_ASSIGN_STR(__ASN1_ID(c), __ASN1_OPT, cur, ptr, size, \
+	                  ##__VA_ARGS__)
+#define ASN1_BITS(cur, ptr, size, unused, ...) \
+	__ASN1_ASSIGN_BITS(__ASN1_ID(c), __ASN1_REQ, cur, ptr, size, unused, \
+	                   ##__VA_ARGS__)
+#define ASN1_BITS_OPTIONAL(cur, ptr, size, unused, ...) \
+	__ASN1_ASSIGN_BITS(__ASN1_ID(c), __ASN1_OPT, cur, ptr, size, unused, \
+	                   ##__VA_ARGS__)
 
 __END_DECLS
 

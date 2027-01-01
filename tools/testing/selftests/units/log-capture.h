@@ -11,7 +11,7 @@
  *   static char log[1024];
  *
  *   log_capture(log, sizeof(log));
- *   REQUIRE_ASN1_SEQ(doc, seq, { ... });
+ *   VISIT_ASN1_SEQ(doc, seq, { ... });
  *   assert_logged(LOGGED("asn1 SEQUENCE(69)\n"));
  *   ...
  *   log_release();

@@ -132,6 +132,10 @@ run_unit() {
     run_unit test_asn1
 }
 
+@test "units: x509 cmocka group (crypto/x509.h, certificates)" {
+    run_unit test_x509
+}
+
 @test "units: keylog cmocka group" {
     run_unit test_keylog
 }

@@ -88,9 +88,9 @@ visit_name(struct asn1 *name, const char **cn, size_t *len)
 {
 	VISIT_ASN1_ARRAY(*name, ASN1_SET, rdn, {
 		VISIT_ASN1_ARRAY(rdn, ASN1_SEQUENCE, atv, {
-			REQUIRE_ASN1_OID(atv, oid, size, {
+			VISIT_ASN1_OID(atv, oid, size, {
 				if (ASN1_OID_IS(oid, size, OID_COMMON_NAME))
-					VISIT_ASN1_STR(atv, str, n, {
+					VISIT_ASN1_STR_OPTIONAL(atv, str, n, {
 						*cn = str;
 						*len = n;
 					});
@@ -107,26 +107,26 @@ visit_extension(struct asn1 *ext, struct cert *c)
 {
 	unsigned int kind = EXT_OTHER;
 
-	REQUIRE_ASN1_OID(*ext, oid, size, {
+	VISIT_ASN1_OID(*ext, oid, size, {
 		kind = ext_kind(oid, size);
 	});
-	VISIT_ASN1_BOOL(*ext, critical, { });
-	REQUIRE_ASN1(*ext, ASN1_OCTET_STRING, val, {
+	VISIT_ASN1_BOOL_OPTIONAL(*ext, critical, { });
+	VISIT_ASN1(*ext, ASN1_OCTET_STRING, val, {
 		if (kind == EXT_BASIC_CONSTRAINTS)
-			VISIT_ASN1_SEQ(val, bc, {
-				VISIT_ASN1_BOOL(bc, ca, {
+			VISIT_ASN1_SEQ_OPTIONAL(val, bc, {
+				VISIT_ASN1_BOOL_OPTIONAL(bc, ca, {
 					c->ca = (unsigned int)ca;
 				});
-				VISIT_ASN1_INT(bc, n, {
+				VISIT_ASN1_INT_OPTIONAL(bc, n, {
 					c->pathlen = n;
 				});
 			});
 		else if (kind == EXT_KEY_USAGE)
-			VISIT_ASN1_BITS(val, bits, size, unused, {
+			VISIT_ASN1_BITS_OPTIONAL(val, bits, size, unused, {
 				c->usage = size ? bits[0] : 0;
 			});
 		else if (kind == EXT_SUBJECT_ALT_NAME)
-			VISIT_ASN1_SEQ(val, names, {
+			VISIT_ASN1_SEQ_OPTIONAL(val, names, {
 				VISIT_ASN1_EACH(names, tag, gn, {
 					c->names += tag == ASN1_CTX_PRIM(2) ||
 					            tag == ASN1_CTX_PRIM(7);
@@ -139,10 +139,10 @@ visit_extension(struct asn1 *ext, struct cert *c)
 static inline void
 visit_key_alg(struct asn1 *alg, struct cert *c)
 {
-	REQUIRE_ASN1_OID(*alg, oid, size, {
+	VISIT_ASN1_OID(*alg, oid, size, {
 		c->keyalg = ASN1_OID_IS(oid, size, OID_EC_PUBLIC_KEY);
 	});
-	VISIT_ASN1_OID(*alg, oid, size, {
+	VISIT_ASN1_OID_OPTIONAL(*alg, oid, size, {
 		c->curve = ASN1_OID_IS(oid, size, OID_PRIME256V1);
 	});
 }
@@ -151,52 +151,52 @@ visit_key_alg(struct asn1 *alg, struct cert *c)
 static inline void
 visit_certificate(struct asn1_doc *doc, struct cert *c)
 {
-	REQUIRE_ASN1_SEQ(*doc, cert, {
+	VISIT_ASN1_SEQ(*doc, cert, {
 		c->tbs = ASN1_PTR(cert);
-		REQUIRE_ASN1_SEQ(cert, tbs, {
-			VISIT_ASN1_CTX(tbs, 0, v, {
-				REQUIRE_ASN1_INT(v, n, {
+		VISIT_ASN1_SEQ(cert, tbs, {
+			VISIT_ASN1_CTX_OPTIONAL(tbs, 0, v, {
+				VISIT_ASN1_INT(v, n, {
 					c->version = n;
 				});
 			});
-			REQUIRE_ASN1_BUF(tbs, ASN1_INTEGER, num, size, {
+			VISIT_ASN1_BUF(tbs, ASN1_INTEGER, num, size, {
 				c->serial = num;
 				c->serial_len = size;
 			});
-			REQUIRE_ASN1_SEQ(tbs, alg, {
-				REQUIRE_ASN1_OID(alg, oid, size, {
+			VISIT_ASN1_SEQ(tbs, alg, {
+				VISIT_ASN1_OID(alg, oid, size, {
 					c->sigalg = ASN1_OID_IS(oid, size,
 					                OID_ECDSA_SHA256);
 				});
 			});
-			REQUIRE_ASN1_SEQ(tbs, name, {
+			VISIT_ASN1_SEQ(tbs, name, {
 				visit_name(&name, &c->issuer, &c->issuer_len);
 			});
-			REQUIRE_ASN1_SEQ(tbs, validity, {
-				REQUIRE_ASN1_TIME(validity, when, {
+			VISIT_ASN1_SEQ(tbs, validity, {
+				VISIT_ASN1_TIME(validity, when, {
 					c->not_before = when;
 				});
-				REQUIRE_ASN1_TIME(validity, when, {
+				VISIT_ASN1_TIME(validity, when, {
 					c->not_after = when;
 				});
 			});
-			REQUIRE_ASN1_SEQ(tbs, name, {
+			VISIT_ASN1_SEQ(tbs, name, {
 				visit_name(&name, &c->subject, &c->subject_len);
 			});
-			REQUIRE_ASN1_SEQ(tbs, spki, {
-				REQUIRE_ASN1_SEQ(spki, alg, {
+			VISIT_ASN1_SEQ(tbs, spki, {
+				VISIT_ASN1_SEQ(spki, alg, {
 					visit_key_alg(&alg, c);
 				});
-				REQUIRE_ASN1_BITS(spki, bits, size, unused, {
+				VISIT_ASN1_BITS(spki, bits, size, unused, {
 					c->key = bits;
 					c->key_len = size;
 				});
 			});
 			/* issuerUniqueID and subjectUniqueID: nobody's */
-			VISIT_ASN1(tbs, ASN1_CTX_PRIM(1), id, { });
-			VISIT_ASN1(tbs, ASN1_CTX_PRIM(2), id, { });
-			VISIT_ASN1_CTX(tbs, 3, wrap, {
-				REQUIRE_ASN1_SEQ(wrap, exts, {
+			VISIT_ASN1_OPTIONAL(tbs, ASN1_CTX_PRIM(1), id, { });
+			VISIT_ASN1_OPTIONAL(tbs, ASN1_CTX_PRIM(2), id, { });
+			VISIT_ASN1_CTX_OPTIONAL(tbs, 3, wrap, {
+				VISIT_ASN1_SEQ(wrap, exts, {
 					VISIT_ASN1_ARRAY(exts, ASN1_SEQUENCE,
 					                 ext, {
 						visit_extension(&ext, c);
@@ -205,13 +205,13 @@ visit_certificate(struct asn1_doc *doc, struct cert *c)
 			});
 		});
 		c->tbs_len = (size_t)(ASN1_PTR(cert) - c->tbs);
-		REQUIRE_ASN1_SEQ(cert, alg, {
-			REQUIRE_ASN1_OID(alg, oid, size, {
+		VISIT_ASN1_SEQ(cert, alg, {
+			VISIT_ASN1_OID(alg, oid, size, {
 				c->outer = ASN1_OID_IS(oid, size,
 				                       OID_ECDSA_SHA256);
 			});
 		});
-		REQUIRE_ASN1_BITS(cert, bits, size, unused, {
+		VISIT_ASN1_BITS(cert, bits, size, unused, {
 			c->sig = bits;
 			c->sig_len = size;
 		});
@@ -283,7 +283,7 @@ on_extension(struct event *ev, unsigned int depth, unsigned int tag,
 	struct asn1_doc own = { { NULL, NULL, NULL }, NULL, 0 };
 	struct asn1 v = { el, p + n, &own };
 
-	if (depth == 5 && tag == ASN1_OID) {
+	if (depth == 5 && tag == ASN1_OBJECT_IDENTIFIER) {
 		ev->kind = ext_kind(p, n);
 	} else if (depth == 5 && tag == ASN1_OCTET_STRING) {
 		/* DER in the value: the walk again, from inside it */
@@ -327,7 +327,7 @@ on_element(struct event *ev, unsigned int depth, unsigned int tag,
 		return 0;
 	}
 	if (ev->top != 1) {
-		if (tag == ASN1_OID)
+		if (tag == ASN1_OBJECT_IDENTIFIER)
 			c->outer = ASN1_OID_IS(p, n, OID_ECDSA_SHA256);
 		return 0;
 	}
@@ -350,12 +350,12 @@ on_element(struct event *ev, unsigned int depth, unsigned int tag,
 			asn1_get_num(&v, ASN1_INTEGER, &c->version);
 		break;
 	case 1:		/* signature */
-		if (tag == ASN1_OID)
+		if (tag == ASN1_OBJECT_IDENTIFIER)
 			c->sigalg = ASN1_OID_IS(p, n, OID_ECDSA_SHA256);
 		break;
 	case 2:		/* issuer */
 	case 4:		/* subject */
-		if (tag == ASN1_OID) {
+		if (tag == ASN1_OBJECT_IDENTIFIER) {
 			ev->cn = ASN1_OID_IS(p, n, OID_COMMON_NAME);
 		} else if (depth == 5 && ev->cn) {
 			const char *cn = (const char *)p;
@@ -372,9 +372,9 @@ on_element(struct event *ev, unsigned int depth, unsigned int tag,
 			return -1;
 		break;
 	case 5:		/* subjectPublicKeyInfo */
-		if (tag == ASN1_OID && !ev->oids++)
+		if (tag == ASN1_OBJECT_IDENTIFIER && !ev->oids++)
 			c->keyalg = ASN1_OID_IS(p, n, OID_EC_PUBLIC_KEY);
-		else if (tag == ASN1_OID)
+		else if (tag == ASN1_OBJECT_IDENTIFIER)
 			c->curve = ASN1_OID_IS(p, n, OID_PRIME256V1);
 		else if (tag == ASN1_BIT_STRING && n)
 			c->key = p + 1, c->key_len = n - 1;
@@ -413,12 +413,12 @@ walk_sig(const u8 *der, size_t len, struct cert *c)
 	struct asn1_doc doc;
 
 	VISIT_ASN1_DOC(doc, der, len, {
-		REQUIRE_ASN1_SEQ(doc, seq, {
-			REQUIRE_ASN1_BIGNUM(seq, r, size, {
+		VISIT_ASN1_SEQ(doc, seq, {
+			VISIT_ASN1_BIGNUM(seq, r, size, {
 				c->key = r;
 				c->key_len = size;
 			});
-			REQUIRE_ASN1_BIGNUM(seq, s, size, {
+			VISIT_ASN1_BIGNUM(seq, s, size, {
 				c->sig = s;
 				c->sig_len = size;
 			});

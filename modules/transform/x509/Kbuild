@@ -1,0 +1,5 @@
+# X.509 certificates: the out-of-line half of <crypto/x509.h>.
+#
+# Built in only, like the ASN.1 it is written with: it is reached by a direct
+# call, so there is nothing for the module dispatcher to register.
+obj-$(CONFIG_CRYPTO_TRANSFORM_X509) += x509.o

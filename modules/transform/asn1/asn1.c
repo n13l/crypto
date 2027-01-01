@@ -260,7 +260,7 @@ asn1_describe(const u8 *der, size_t len, char *buf, size_t size)
 		goto out;
 
 	put(&t, ' ');
-	if (tag == ASN1_OID) {
+	if (tag == ASN1_OBJECT_IDENTIFIER) {
 		struct text was = t;
 
 		if (put_oid(&t, p, n)) {
@@ -320,7 +320,7 @@ value_ok(unsigned int tag, const u8 *p, size_t n)
 		return n && p[0] <= 7 && !(p[n - 1] & ((1u << p[0]) - 1));
 	case ASN1_NULL:
 		return !n;
-	case ASN1_OID:
+	case ASN1_OBJECT_IDENTIFIER:
 	case 13:	/* RELATIVE-OID: the same numbers, none of them split */
 		return asn1_oid_ok(p, n);
 	case ASN1_UTC_TIME:

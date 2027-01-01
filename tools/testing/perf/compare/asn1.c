@@ -43,9 +43,9 @@ visit_name(struct asn1 *name, const char **cn, size_t *len)
 {
 	VISIT_ASN1_ARRAY(*name, ASN1_SET, rdn, {
 		VISIT_ASN1_ARRAY(rdn, ASN1_SEQUENCE, atv, {
-			REQUIRE_ASN1_OID(atv, oid, size, {
+			VISIT_ASN1_OID(atv, oid, size, {
 				if (ASN1_OID_IS(oid, size, OID_COMMON_NAME))
-					VISIT_ASN1_STR(atv, str, n, {
+					VISIT_ASN1_STR_OPTIONAL(atv, str, n, {
 						*cn = str;
 						*len = n;
 					});
@@ -62,26 +62,26 @@ visit_extension(struct asn1 *ext, struct cert_fields *f)
 {
 	unsigned int kind = EXT_OTHER;
 
-	REQUIRE_ASN1_OID(*ext, oid, size, {
+	VISIT_ASN1_OID(*ext, oid, size, {
 		kind = ext_kind(oid, size);
 	});
-	VISIT_ASN1_BOOL(*ext, critical, { });
-	REQUIRE_ASN1(*ext, ASN1_OCTET_STRING, val, {
+	VISIT_ASN1_BOOL_OPTIONAL(*ext, critical, { });
+	VISIT_ASN1(*ext, ASN1_OCTET_STRING, val, {
 		if (kind == EXT_BASIC_CONSTRAINTS)
-			VISIT_ASN1_SEQ(val, bc, {
-				VISIT_ASN1_BOOL(bc, ca, {
+			VISIT_ASN1_SEQ_OPTIONAL(val, bc, {
+				VISIT_ASN1_BOOL_OPTIONAL(bc, ca, {
 					f->ca = (unsigned int)ca;
 				});
-				VISIT_ASN1_INT(bc, n, {
+				VISIT_ASN1_INT_OPTIONAL(bc, n, {
 					f->pathlen = n;
 				});
 			});
 		else if (kind == EXT_KEY_USAGE)
-			VISIT_ASN1_BITS(val, bits, size, unused, {
+			VISIT_ASN1_BITS_OPTIONAL(val, bits, size, unused, {
 				f->usage = size ? bits[0] : 0;
 			});
 		else if (kind == EXT_SUBJECT_ALT_NAME)
-			VISIT_ASN1_SEQ(val, names, {
+			VISIT_ASN1_SEQ_OPTIONAL(val, names, {
 				VISIT_ASN1_EACH(names, tag, gn, {
 					f->names += tag == ASN1_CTX_PRIM(2) ||
 					            tag == ASN1_CTX_PRIM(7);
@@ -94,48 +94,48 @@ visit_extension(struct asn1 *ext, struct cert_fields *f)
 static inline void
 visit_certificate(struct asn1_doc *doc, struct cert_fields *f)
 {
-	REQUIRE_ASN1_SEQ(*doc, cert, {
-		REQUIRE_ASN1_SEQ(cert, tbs, {
-			VISIT_ASN1_CTX(tbs, 0, v, {
-				REQUIRE_ASN1_INT(v, n, {
+	VISIT_ASN1_SEQ(*doc, cert, {
+		VISIT_ASN1_SEQ(cert, tbs, {
+			VISIT_ASN1_CTX_OPTIONAL(tbs, 0, v, {
+				VISIT_ASN1_INT(v, n, {
 					f->version = n;
 				});
 			});
-			REQUIRE_ASN1_BUF(tbs, ASN1_INTEGER, num, size, {
+			VISIT_ASN1_BUF(tbs, ASN1_INTEGER, num, size, {
 				if (size > 1 && !num[0])
 					num++, size--;
 				f->serial = num;
 				f->serial_len = size;
 			});
-			REQUIRE_ASN1_SEQ(tbs, alg, { ASN1_SKIP_REST(alg); });
-			REQUIRE_ASN1_SEQ(tbs, name, {
+			VISIT_ASN1_SEQ(tbs, alg, { ASN1_SKIP_REST(alg); });
+			VISIT_ASN1_SEQ(tbs, name, {
 				visit_name(&name, &f->issuer, &f->issuer_len);
 			});
-			REQUIRE_ASN1_SEQ(tbs, validity, {
-				REQUIRE_ASN1_TIME(validity, when, {
+			VISIT_ASN1_SEQ(tbs, validity, {
+				VISIT_ASN1_TIME(validity, when, {
 					f->not_before = when;
 				});
-				REQUIRE_ASN1_TIME(validity, when, {
+				VISIT_ASN1_TIME(validity, when, {
 					f->not_after = when;
 				});
 			});
-			REQUIRE_ASN1_SEQ(tbs, name, {
+			VISIT_ASN1_SEQ(tbs, name, {
 				visit_name(&name, &f->subject, &f->subject_len);
 			});
-			REQUIRE_ASN1_SEQ(tbs, spki, {
-				REQUIRE_ASN1_SEQ(spki, alg, {
+			VISIT_ASN1_SEQ(tbs, spki, {
+				VISIT_ASN1_SEQ(spki, alg, {
 					ASN1_SKIP_REST(alg);
 				});
-				REQUIRE_ASN1_BITS(spki, bits, size, unused, {
+				VISIT_ASN1_BITS(spki, bits, size, unused, {
 					f->key = bits;
 					f->key_len = size;
 				});
 			});
 			/* issuerUniqueID and subjectUniqueID: nobody's */
-			VISIT_ASN1(tbs, ASN1_CTX_PRIM(1), id, { });
-			VISIT_ASN1(tbs, ASN1_CTX_PRIM(2), id, { });
-			VISIT_ASN1_CTX(tbs, 3, wrap, {
-				REQUIRE_ASN1_SEQ(wrap, exts, {
+			VISIT_ASN1_OPTIONAL(tbs, ASN1_CTX_PRIM(1), id, { });
+			VISIT_ASN1_OPTIONAL(tbs, ASN1_CTX_PRIM(2), id, { });
+			VISIT_ASN1_CTX_OPTIONAL(tbs, 3, wrap, {
+				VISIT_ASN1_SEQ(wrap, exts, {
 					VISIT_ASN1_ARRAY(exts, ASN1_SEQUENCE,
 					                 ext, {
 						visit_extension(&ext, f);
@@ -143,8 +143,8 @@ visit_certificate(struct asn1_doc *doc, struct cert_fields *f)
 				});
 			});
 		});
-		REQUIRE_ASN1_SEQ(cert, alg, { ASN1_SKIP_REST(alg); });
-		REQUIRE_ASN1_BITS(cert, bits, size, unused, {
+		VISIT_ASN1_SEQ(cert, alg, { ASN1_SKIP_REST(alg); });
+		VISIT_ASN1_BITS(cert, bits, size, unused, {
 			f->sig = bits;
 			f->sig_len = size;
 		});
@@ -172,11 +172,11 @@ visit_sig(const unsigned char *der, size_t len)
 	struct asn1_doc doc;
 
 	VISIT_ASN1_DOC(doc, der, len, {
-		REQUIRE_ASN1_SEQ(doc, seq, {
-			REQUIRE_ASN1_BIGNUM(seq, r, size, {
+		VISIT_ASN1_SEQ(doc, seq, {
+			VISIT_ASN1_BIGNUM(seq, r, size, {
 				h = cmp_fold(h, r, size);
 			});
-			REQUIRE_ASN1_BIGNUM(seq, s, size, {
+			VISIT_ASN1_BIGNUM(seq, s, size, {
 				h = cmp_fold(h, s, size);
 			});
 		});
