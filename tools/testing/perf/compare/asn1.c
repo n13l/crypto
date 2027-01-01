@@ -92,7 +92,7 @@ visit_extension(struct asn1 *ext, struct cert_fields *f)
 
 /* Certificate ::= SEQUENCE { tbsCertificate, signatureAlgorithm, signature } */
 static inline void
-visit_certificate(struct asn1 *doc, struct cert_fields *f)
+visit_certificate(struct asn1_doc *doc, struct cert_fields *f)
 {
 	REQUIRE_ASN1_SEQ(*doc, cert, {
 		REQUIRE_ASN1_SEQ(cert, tbs, {
@@ -159,11 +159,13 @@ static uint64_t
 visit_cert(const unsigned char *der, size_t len)
 {
 	struct cert_fields f = CERT_FIELDS_INIT;
+	struct asn1_doc doc;
 
-	if (VISIT_ASN1_DOC(doc, der, len, {
+	VISIT_ASN1_DOC(doc, der, len, {
 		visit_certificate(&doc, &f);
 		ASN1_END(doc);
-	}))
+	});
+	if (doc.err)
 		return 0;
 	return cert_fold(&f);
 }
@@ -172,8 +174,9 @@ static uint64_t
 visit_sig(const unsigned char *der, size_t len)
 {
 	uint64_t h = CMP_FOLD_INIT;
+	struct asn1_doc doc;
 
-	if (VISIT_ASN1_DOC(doc, der, len, {
+	VISIT_ASN1_DOC(doc, der, len, {
 		REQUIRE_ASN1_SEQ(doc, seq, {
 			REQUIRE_ASN1_BIGNUM(seq, r, size, {
 				h = cmp_fold(h, r, size);
@@ -184,7 +187,8 @@ visit_sig(const unsigned char *der, size_t len)
 			ASN1_END(seq);
 		});
 		ASN1_END(doc);
-	}))
+	});
+	if (doc.err)
 		return 0;
 	return h;
 }
@@ -210,8 +214,10 @@ static uint64_t
 visit_walk(const unsigned char *der, size_t len)
 {
 	struct walked w = { 0, 0 };
+	struct asn1_doc doc;
 
-	if (VISIT_ASN1_DOC(doc, der, len, { walk(&doc, &w); }))
+	VISIT_ASN1_DOC(doc, der, len, { walk(ASN1_CUR(doc), &w); });
+	if (doc.err)
 		return 0;
 	return walk_fold(w.elements, w.bytes);
 }

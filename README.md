@@ -200,7 +200,9 @@ written out as nested visitors, each one the element it names and a block that
 runs when that element is next.
 
 ```c
-err = VISIT_ASN1_DOC(doc, sig, len, {
+struct asn1_doc doc;
+
+VISIT_ASN1_DOC(doc, sig, len, {
         REQUIRE_ASN1_SEQ(doc, seq, {            /* Ecdsa-Sig-Value */
                 REQUIRE_ASN1_BIGNUM(seq, r, rlen, { ... });
                 REQUIRE_ASN1_BIGNUM(seq, s, slen, { ... });
@@ -208,17 +210,21 @@ err = VISIT_ASN1_DOC(doc, sig, len, {
         });
         ASN1_END(doc);
 });
+if (doc.err)
+        return -EBADMSG;
 ```
 
 The document is the outermost visitor in both headers, `VISIT_ASN1_DOC` here
-and `VISIT_JSON_DOC` there: nothing is declared before it or released after
-it, and what it is worth is what was wrong with the document, 0 for nothing.
+and `VISIT_JSON_DOC` there, and it is a structure of the caller's, `struct
+asn1_doc` and `struct json_doc`. The visitor is worth nothing: what was wrong
+with a document is kept in the document, `doc.err`, 0 for nothing, with
+`doc.at` for where. Nothing is released after it.
 
 It is a header of inline functions and macros: no callbacks, no allocation, no
 copies, and nothing to link. A `VISIT_ASN1_*` visitor is for a member that may
 be absent, its `REQUIRE_ASN1_*` twin for one that may not; the first thing
-wrong with a document is kept, and is the value of its visitor. Only DER is
-read. BER's other ways of writing the same value are refused, not tolerated.
+wrong with a document is kept, in the document. Only DER is read. BER's other
+ways of writing the same value are refused, not tolerated.
 
 What is too large to inline — `asn1_check()` for a whole document, times, and
 OIDs and elements as text — is the transform module

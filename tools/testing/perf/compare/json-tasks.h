@@ -32,13 +32,17 @@
 static uint64_t
 TASK(parse)(const unsigned char *text, size_t len)
 {
-	return !VISIT_JSON_DOC(doc, text, len, { });
+	struct json_doc doc;
+
+	VISIT_JSON_DOC(doc, text, len, { });
+	return !doc.err;
 }
 
 static uint64_t
 TASK(jwk)(const unsigned char *text, size_t len)
 {
 	uint64_t h = CMP_FOLD_INIT;
+	struct json_doc doc;
 	unsigned int shape = 0;
 
 	VISIT_JSON_DOC(doc, text, len, {
@@ -60,6 +64,7 @@ static uint64_t
 TASK(jwks)(const unsigned char *text, size_t len)
 {
 	uint64_t h = CMP_FOLD_INIT;
+	struct json_doc doc;
 	unsigned int shape = 0;
 
 	VISIT_JSON_DOC(doc, text, len, {
@@ -78,6 +83,7 @@ static uint64_t
 TASK(tweets)(const unsigned char *text, size_t len)
 {
 	uint64_t h = CMP_FOLD_INIT;
+	struct json_doc doc;
 	unsigned int shape = 0;
 
 	VISIT_JSON_DOC(doc, text, len, {

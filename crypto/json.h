@@ -27,19 +27,8 @@
 #include <hpc/compiler.h>
 
 /*
- * The backend is the includer's choice, made before this header: USE_NLOHMANN
- * (C++) or USE_YYJSON. A build with CONFIG_CRYPTO_TRANSFORM_JSON has yyjson in
- * the module archive, and that is the backend where none was named.
- */
-#if defined(CONFIG_CRYPTO_TRANSFORM_JSON) && \
-    !defined(USE_NLOHMANN) && !defined(USE_YYJSON)
-#define USE_YYJSON 1
-#endif
-
-#ifdef USE_YYJSON
-/*
- * yyjson as this build configured it. A caller with a yyjson of its own
- * includes that first, and it is the one used.
+ * JSON as yyjson reads it, with yyjson as this build configured it. A caller
+ * with a yyjson of its own includes that first, and it is the one used.
  */
 #ifndef YYJSON_H
 #include <modules/transform/json.h>
@@ -48,93 +37,107 @@
 #ifdef CONFIG_CRYPTO_TRANSFORM_JSON_TRACE
 #include <hpc/log.h>
 #endif
-#endif
 
 __BEGIN_DECLS
-
-#ifdef USE_NLOHMANN
-
-#define JSON_VAL(val) nlohmann::json val
-
-/* the document: see the yyjson one below, which this one is used like */
-#define VISIT_JSON_DOC(doc, pdu, bytes, ...) ({ \
-	const char *__json_pdu = (const char *)(pdu); \
-	nlohmann::json doc = nlohmann::json::parse(__json_pdu, \
-	                             __json_pdu + (bytes), nullptr, false); \
-	unsigned __json_rv = doc.is_discarded(); \
-	if (!__json_rv) { \
-		__VA_ARGS__ \
-	} \
-	__json_rv; \
-})
-
-#define VISIT_JSON(doc, key, obj, block)                   \
-	for (auto it = doc.find(key); it != doc.end(); ) { \
-		auto obj = it.value(); block ; break;      \
-	}
-
-#define VISIT_JSON_STR(doc, key, str, size, block) \
-	VISIT_JSON(doc, key, val, { \
-		if (!val.is_string() && !val.is_binary()) break; \
-		std::string cxxstr = val.get<std::string>(); \
-		const char *str = cxxstr.c_str(); \
-		unsigned size = cxxstr.size(); \
-		if (cxxstr.empty()) break; \
-		block ; \
-	});
-
-#define VISIT_JSON_OBJ(doc, key, obj, block) \
-	VISIT_JSON(doc, key, obj, { \
-		if (!obj.is_object()) break; \
-		block ; \
-	});
-
-#define VISIT_JSON_ARRAY(doc, key, obj, block) \
-	VISIT_JSON(doc, key, obj, { \
-		if (!obj.is_array()) break; \
-		block \
-	});
-#endif
-
-#ifdef USE_YYJSON
 
 /*
  * The document is the outermost visitor. It is read whole, from @bytes of
  * @pdu and nothing past them, into memory of its own, and the block runs with
- * @doc, its root, for the visitors below to be asked of. It is released where
- * the block ends, however the block is left: by return or goto too. So there
- * is nothing to declare beforehand and nothing to free after.
+ * @doc, a struct json_doc of the caller's, for the visitors below to be asked
+ * of. That memory is released where the block ends, however the block is
+ * left: by return or goto too. So there is nothing to free after.
  *
- *   err = VISIT_JSON_DOC(doc, text, len, {
+ *   struct json_doc doc;
+ *
+ *   VISIT_JSON_DOC(doc, text, len, {
  *           VISIT_JSON_STR(doc, "kty", kty, size, {
  *                   ...
  *           });
  *   });
+ *   if (doc.err)
+ *           return -EBADMSG;
  *
- * What is not RFC 8259 is refused: the block does not run, and the visitor is
- * worth nonzero where it is worth 0 for a document. What a block is handed
- * lives in the document, so it is used in the block or copied out of it.
+ * What is not RFC 8259 is refused: the block does not run. The visitor is
+ * worth nothing. What it found wrong is in the document, which outlives the
+ * block: doc.err is 0 for a document and the reader's reason otherwise, a
+ * YYJSON_READ_ERROR_*, and doc.at is where in the text it stopped.
+ *
+ * What a block is handed lives in the document's memory, so it is used in the
+ * block or copied out of it. doc.root is the value the text is, for what is
+ * asked of yyjson directly; it is NULL once the block is over, and a visitor
+ * asked of a document then finds nothing.
  *
  * JSON_VAL() declares a value of the caller's own, to keep one a visitor
  * handed out for as long as its document's block runs.
  */
-static inline void
-json_doc_done(yyjson_doc **doc)
+struct json_doc {
+	yyjson_val *root;	/* the value the text is, in the block  */
+	const char *at;		/* where the text is not JSON           */
+	unsigned int err;	/* why it is not: 0 for a document      */
+	yyjson_doc *mem;	/* what is released after the block     */
+};
+
+static inline struct json_doc *
+json_doc_read(struct json_doc *doc, const void *pdu, size_t bytes)
 {
-	yyjson_doc_free(*doc);
+	yyjson_read_err err;
+
+	doc->mem = yyjson_read_opts((char *)pdu, bytes, 0, NULL, &err);
+	doc->root = yyjson_doc_get_root(doc->mem);
+	doc->err = (unsigned int)err.code;
+	doc->at = doc->mem || !pdu ? NULL : (const char *)pdu + err.pos;
+	return doc;
+}
+
+static inline void
+json_doc_done(struct json_doc **doc)
+{
+	yyjson_doc_free((*doc)->mem);
+	(*doc)->mem = NULL;
+	(*doc)->root = NULL;
 }
 
 #define JSON_VAL(val) yyjson_val *val
 
 #define VISIT_JSON_DOC(doc, pdu, bytes, ...) ({ \
-	yyjson_doc *__json_doc __attribute__((cleanup(json_doc_done))) = \
-		yyjson_read((char *)(pdu), (bytes), 0); \
-	if (__json_doc != NULL) { \
-		yyjson_val *doc _unused = yyjson_doc_get_root(__json_doc); \
+	struct json_doc *__json_doc __attribute__((cleanup(json_doc_done))) = \
+		json_doc_read(&(doc), (pdu), (bytes)); \
+	if (!__json_doc->err) { \
 		__VA_ARGS__ \
 	} \
-	(unsigned)(__json_doc == NULL); \
+	(void)0; \
 })
+
+/*
+ * What is asked of a value is asked of the document the same way, the
+ * document being its root: __JSON_VAL() is the value of either.
+ */
+static inline yyjson_val *
+json_val_val(yyjson_val *val)
+{
+	return val;
+}
+
+static inline yyjson_val *
+json_doc_val(struct json_doc doc)
+{
+	return doc.root;
+}
+
+#ifdef __cplusplus
+extern "C++" {
+static inline yyjson_val *json_val_of(yyjson_val *val) { return val; }
+static inline yyjson_val *json_val_of(const struct json_doc &doc)
+{
+	return doc.root;
+}
+}
+#define __JSON_VAL(val) json_val_of(val)
+#else
+#define __JSON_VAL(val) \
+	_Generic((val), struct json_doc: json_doc_val, \
+	                default: json_val_val)(val)
+#endif
 
 /*
  * What the visitors declare for themselves is spelled __json_*, so that they
@@ -145,7 +148,7 @@ json_doc_done(yyjson_doc **doc)
  */
 #define JSON_TRACE_OBJECT(key, obj) ({ \
 	const char *__json_name = (key); \
-	yyjson_val *__json_o = (obj), *__json_k; \
+	yyjson_val *__json_o = __JSON_VAL(obj), *__json_k; \
 	yyjson_obj_iter __json_it = {0}; \
 	yyjson_obj_iter_init(__json_o, &__json_it); \
 	debug1("json %s: %s(%u) <%s>", __json_name, \
@@ -173,7 +176,8 @@ json_doc_done(yyjson_doc **doc)
  */
 #define VISIT_JSON(doc, key, obj, ...) ({ \
 	const char *__json_key = (key); \
-	yyjson_val *__json_obj = yyjson_obj_get(doc, __json_key); \
+	yyjson_val *__json_obj = \
+		yyjson_obj_get(__JSON_VAL(doc), __json_key); \
 	if (__json_obj != NULL) { \
 		yyjson_val *obj _unused = __json_obj; \
 		JSON_TRACE(__json_key, obj); \
@@ -223,8 +227,6 @@ json_doc_done(yyjson_doc **doc)
 			num = yyjson_get_int(__json_val); \
 		} \
 	})
-
-#endif
 
 __END_DECLS
 

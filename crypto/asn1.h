@@ -44,7 +44,9 @@ __BEGIN_DECLS
  * element when that is of the type and steps past it, and when it is not it
  * leaves the element where it is for the next visitor.
  *
- *   err = VISIT_ASN1_DOC(doc, sig, len, {
+ *   struct asn1_doc doc;
+ *
+ *   VISIT_ASN1_DOC(doc, sig, len, {
  *           REQUIRE_ASN1_SEQ(doc, seq, {         Ecdsa-Sig-Value ::= SEQUENCE {
  *                   REQUIRE_ASN1_BIGNUM(seq, r, rlen, {      r INTEGER,
  *                           ...                              s INTEGER }
@@ -56,23 +58,26 @@ __BEGIN_DECLS
  *           });
  *           ASN1_END(doc);
  *   });
+ *   if (doc.err)
+ *           return -EBADMSG;
  *
  * That is the whole of a schema, the document being the outermost visitor of
  * it. A member it requires is REQUIRE_ASN1_*(), and the document fails without
  * it. One that is OPTIONAL or has a DEFAULT is VISIT_ASN1_*(), whose block
  * does not run. A CHOICE is its alternatives one after the other, of which one
- * runs. SEQUENCE OF is VISIT_ASN1_ARRAY(). A visitor is also an expression, 1
- * when its block ran and 0 when not; the document's is what was wrong with
- * it, 0 for nothing.
+ * runs. SEQUENCE OF is VISIT_ASN1_ARRAY(). A visitor of an element is also an
+ * expression, 1 when its block ran and 0 when not. The document's is worth
+ * nothing: what was wrong with a document is kept in the document, doc.err,
+ * 0 for nothing, and doc.at, the element it was wrong at.
  *
  * What it costs. Nothing is built, allocated or copied: a cursor is two
- * pointers into the caller's bytes, and what a block is handed points into
- * them too. A visitor is one byte compared with a constant, a length that is
- * one more byte in most elements, one bounds test, and the block. Everything
- * here is a static inline, so none of that is a call; VISIT_ASN1_TIME() is the
- * exception, the calendar being long enough to keep in one place. The nesting
- * of a document is the nesting of the caller's source, so there is no
- * recursion and no depth to bound.
+ * pointers into the caller's bytes and one to its document, and what a block
+ * is handed points into those bytes too. A visitor is one byte compared with
+ * a constant, a length that is one more byte in most elements, one bounds
+ * test, and the block. Everything here is a static inline, so none of that is
+ * a call; VISIT_ASN1_TIME() is the exception, the calendar being long enough
+ * to keep in one place. The nesting of a document is the nesting of the
+ * caller's source, so there is no recursion and no depth to bound.
  *
  * An element is cut out of its parent before its block runs, and the parent
  * is already past it. So a block reads what it wants of an element and leaves
@@ -84,10 +89,9 @@ __BEGIN_DECLS
  * length that runs past the parent, a length DER would not write, contents
  * that are not a value of the type, the document has failed. A failure is
  * recorded once, the first, in the document; the cursor that met it is left
- * empty, so walks over it end; and it is asked for once, at the end, being
- * what VISIT_ASN1_DOC() is worth. Until then the blocks may have run on a
- * document that is about to be refused, so what they collected is not to be
- * used before. A
+ * empty, so walks over it end; and it is asked for once, at the end, of the
+ * document: doc.err. Until then the blocks may have run on a document that is
+ * about to be refused, so what they collected is not to be used before. A
  * required member that is absent, something left where ASN1_END() says a
  * SEQUENCE is over, and ASN1_FAIL(), which is the caller's own objection,
  * fail it the same way.
@@ -127,7 +131,7 @@ __BEGIN_DECLS
 /* [n] IMPLICIT over anything else */
 #define ASN1_CTX_PRIM(n)	(0x80u | (n))
 
-/* why a document failed: VISIT_ASN1_DOC(), ASN1_ERROR(), asn1_check() */
+/* why a document failed: the err of a struct asn1_doc, and asn1_check() */
 #define ASN1_E_TRUNCATED	1	/* an element runs past what holds it */
 #define ASN1_E_LENGTH		2	/* a length DER does not write        */
 #define ASN1_E_TAG		3	/* an identifier that is not DER's    */
@@ -138,16 +142,56 @@ __BEGIN_DECLS
 #define ASN1_E_REFUSED		8	/* ASN1_FAIL(): the caller's reasons  */
 #define ASN1_E_DEPTH		9	/* asn1_check(): nested too deep      */
 
-struct asn1_error {
-	const u8 *at;		/* the element that was wrong           */
-	unsigned int code;	/* ASN1_E_*, 0 while nothing is         */
-};
+struct asn1_doc;
 
+/* a run of elements: a document, or the contents of one of its elements */
 struct asn1 {
 	const u8 *p;		/* the next element                     */
 	const u8 *e;		/* one past the last byte of this run   */
-	struct asn1_error *err;	/* the document's, shared by every run  */
+	struct asn1_doc *doc;	/* the document it is a run of          */
 };
+
+/*
+ * A document, which the caller declares and VISIT_ASN1_DOC() fills. It is
+ * where the first thing wrong with it is kept, for every run of it, and so
+ * it is where the caller looks when the visitors are done. It is pointed to
+ * by those runs, its own included: a document is visited where it was
+ * declared, and is not copied.
+ */
+struct asn1_doc {
+	struct asn1 cur;	/* the run the document itself is       */
+	const u8 *at;		/* the element that was wrong           */
+	unsigned int err;	/* ASN1_E_*, 0 while nothing is         */
+};
+
+/*
+ * What is asked of a run is asked of the document the same way, the document
+ * being one: ASN1_CUR() is the run of either, for the visitors and for a
+ * function of the caller's that takes a struct asn1 *.
+ */
+static inline struct asn1 *
+asn1_run_cur(struct asn1 *c)
+{
+	return c;
+}
+
+static inline struct asn1 *
+asn1_doc_cur(struct asn1_doc *doc)
+{
+	return &doc->cur;
+}
+
+#ifdef __cplusplus
+extern "C++" {
+static inline struct asn1 *asn1_cur(struct asn1 *c) { return c; }
+static inline struct asn1 *asn1_cur(struct asn1_doc *doc) { return &doc->cur; }
+}
+#define ASN1_CUR(cur) asn1_cur(&(cur))
+#else
+#define ASN1_CUR(cur) \
+	_Generic((cur), struct asn1: asn1_run_cur, \
+	                struct asn1_doc: asn1_doc_cur)(&(cur))
+#endif
 
 /*
  * The first failure is the one kept. The cursor is emptied, so whatever is
@@ -156,11 +200,11 @@ struct asn1 {
 static inline int
 asn1_fail(struct asn1 *c, const u8 *at, unsigned int code)
 {
-	struct asn1_error *err = c->err;
+	struct asn1_doc *doc = c->doc;
 
-	if (!err->code) {
-		err->code = code;
-		err->at = at;
+	if (!doc->err) {
+		doc->err = code;
+		doc->at = at;
 	}
 	c->p = c->e;
 	return 0;
@@ -205,7 +249,7 @@ asn1_cut(struct asn1 *c, struct asn1 *out)
 
 	out->p = p;
 	out->e = p + n;
-	out->err = c->err;
+	out->doc = c->doc;
 	c->p = p + n;
 	return 1;
 form:
@@ -514,46 +558,39 @@ asn1_get_time(struct asn1 *c, s64 *when)
 /*
  * A document is @bytes of @pdu and nothing past them, and is not copied: what
  * the visitors hand out lives as long as @pdu does. VISIT_ASN1_DOC() is the
- * visitor of one. Its block runs with @doc, the run of elements those bytes
- * are, one in most uses and none in an empty one; what they must amount to is
- * the block's to say, with the visitors and with ASN1_END(doc) for nothing
- * after them. It is worth 0, or the ASN1_E_* of the first thing that was not
- * DER, or was missing, or that a visitor was told to fail.
+ * visitor of one. It makes @doc, a struct asn1_doc of the caller's, that
+ * document, and runs its block, in which @doc is the run of elements those
+ * bytes are, one in most uses and none in an empty one. What they must amount
+ * to is the block's to say, with the visitors and with ASN1_END(doc) for
+ * nothing after them.
  *
- * There is nothing to release, so a block may be left by return or goto. The
- * document and its error are gone with the block; what is wanted of the error
- * besides its code is asked inside, of any run of the document:
- * ASN1_ERROR_AT() is the element it failed at.
+ * The visitor is worth nothing. What it found wrong is in the document, which
+ * outlives the block: doc.err is 0, or the ASN1_E_* of the first thing that
+ * was not DER, or was missing, or that a visitor was told to fail, and doc.at
+ * is the element it was. There is nothing to release, so a block may be left
+ * by return or goto, and the document says as much then as it would have.
  *
- * asn1_open() is what the visitor is made of, for a cursor that cannot live
- * in a block: one kept in a structure, or opened in one function and read in
- * another. @err has to live as long as the cursor does.
+ * asn1_open() is what the visitor is made of, for a document that is not read
+ * in one block: one kept in a structure, or opened in one function and read
+ * in another.
  */
 static inline void
-asn1_open(struct asn1 *c, struct asn1_error *err, const void *pdu, size_t bytes)
+asn1_open(struct asn1_doc *doc, const void *pdu, size_t bytes)
 {
 	const u8 *p = (const u8 *)pdu;
 
-	err->at = NULL;
-	err->code = 0;
-	c->p = p;
-	c->e = bytes ? p + bytes : p;
-	c->err = err;
+	doc->cur.p = p;
+	doc->cur.e = bytes ? p + bytes : p;
+	doc->cur.doc = doc;
+	doc->at = NULL;
+	doc->err = 0;
 }
 
-/* @pdu and @bytes are evaluated before @doc is declared: see __ASN1_ID() */
-#define __VISIT_ASN1_DOC(err, ptr, len, doc, pdu, bytes, ...) ({ \
-	const void *ptr = (pdu); \
-	size_t len = (bytes); \
-	struct asn1_error err; \
-	struct asn1 doc; \
-	asn1_open(&doc, &err, ptr, len); \
+#define VISIT_ASN1_DOC(doc, pdu, bytes, ...) ({ \
+	asn1_open(&(doc), (pdu), (bytes)); \
 	__VA_ARGS__; \
-	err.code; \
+	(void)0; \
 })
-#define VISIT_ASN1_DOC(doc, pdu, bytes, ...) \
-	__VISIT_ASN1_DOC(__ASN1_ID(err), __ASN1_ID(ptr), __ASN1_ID(len), \
-	                 doc, pdu, bytes, __VA_ARGS__)
 
 /*
  * DER carried inside a value, the key in a subjectPublicKey or the extension
@@ -564,34 +601,37 @@ asn1_open(struct asn1 *c, struct asn1_error *err, const void *pdu, size_t bytes)
 	struct asn1 c; \
 	c.p = (const u8 *)(ptr); \
 	c.e = c.p + (bytes); \
-	c.err = (cur).err; \
+	c.doc = ASN1_CUR(cur)->doc; \
 	({ struct asn1 val = c; __VA_ARGS__; }); \
 })
 #define VISIT_ASN1_DER(cur, val, ptr, bytes, ...) \
 	__VISIT_ASN1_DER(__ASN1_ID(c), cur, val, ptr, bytes, __VA_ARGS__)
 
-/* what the document of @cur has failed with so far, 0 for nothing */
-#define ASN1_ERROR(cur) ((cur).err->code)
-/* the element it failed at, NULL when it has not */
-#define ASN1_ERROR_AT(cur) ((cur).err->at)
+/*
+ * What the document of @cur has failed with so far, 0 for nothing, and the
+ * element it failed at, NULL when it has not: doc.err and doc.at, for where
+ * there is a run of the document at hand and not the document.
+ */
+#define ASN1_ERROR(cur) (ASN1_CUR(cur)->doc->err)
+#define ASN1_ERROR_AT(cur) (ASN1_CUR(cur)->doc->at)
 
 /* what is left of a run, and where it has got to */
-#define ASN1_DONE(cur) asn1_done(&(cur))
-#define ASN1_LEFT(cur) asn1_left(&(cur))
+#define ASN1_DONE(cur) asn1_done(ASN1_CUR(cur))
+#define ASN1_LEFT(cur) asn1_left(ASN1_CUR(cur))
 /*
  * The next byte: taken before a visitor and after it, the two are the element
  * whole, identifier and length included, which is what a signature covers.
  */
-#define ASN1_PTR(cur) ((cur).p)
+#define ASN1_PTR(cur) (ASN1_CUR(cur)->p)
 /* the identifier octet of the next element, -1 at the end */
-#define ASN1_TAG(cur) asn1_tag(&(cur))
+#define ASN1_TAG(cur) asn1_tag(ASN1_CUR(cur))
 /* step over one element whatever it is; 0 when there is none */
-#define ASN1_SKIP(cur) asn1_skip(&(cur))
+#define ASN1_SKIP(cur) asn1_skip(ASN1_CUR(cur))
 /* fail the document unless the run has been read to its end */
-#define ASN1_END(cur) asn1_end(&(cur))
+#define ASN1_END(cur) asn1_end(ASN1_CUR(cur))
 /* fail the document for a reason of the caller's own: what it read is DER
  * and is still not acceptable */
-#define ASN1_FAIL(cur) asn1_refuse(&(cur))
+#define ASN1_FAIL(cur) asn1_refuse(ASN1_CUR(cur))
 
 /*
  * @oid of @size bytes is the OID written as a string literal, "\x2a\x86...":
@@ -637,7 +677,7 @@ asn1_open(struct asn1 *c, struct asn1_error *err, const void *pdu, size_t bytes)
 #define __ASN1_REQ(c) asn1_fail(c, (c)->p, ASN1_E_MISSING)
 
 #define __ASN1_VISIT(c, miss, cur, decl, get, ...) ({ \
-	struct asn1 *c = &(cur); \
+	struct asn1 *c = ASN1_CUR(cur); \
 	__ASN1_AT(c); \
 	decl; \
 	(get) ? ({ __ASN1_TRACE(c); __VA_ARGS__; 1; }) : miss(c); \
@@ -685,7 +725,7 @@ asn1_open(struct asn1 *c, struct asn1_error *err, const void *pdu, size_t bytes)
 	             asn1_get_time(c, &when), __VA_ARGS__)
 
 #define __VISIT_ASN1_ARRAY(c, cur, tag, obj, ...) ({ \
-	struct asn1 *c = &(cur); \
+	struct asn1 *c = ASN1_CUR(cur); \
 	const unsigned int __ASN1_TAG(c) = (tag); \
 	for (;;) { \
 		struct asn1 obj; \
@@ -698,7 +738,7 @@ asn1_open(struct asn1 *c, struct asn1_error *err, const void *pdu, size_t bytes)
 })
 
 #define __VISIT_ASN1_EACH(c, cur, tag, obj, ...) ({ \
-	struct asn1 *c = &(cur); \
+	struct asn1 *c = ASN1_CUR(cur); \
 	for (;;) { \
 		unsigned int tag _unused; \
 		struct asn1 obj; \

@@ -9,7 +9,6 @@
  * not do: read a document into memory the caller already has, and walk one
  * without knowing its keys.
  */
-#define USE_YYJSON 1
 #include <crypto/json.h>
 
 #include "compare.h"

@@ -149,7 +149,7 @@ visit_key_alg(struct asn1 *alg, struct cert *c)
 
 /* Certificate ::= SEQUENCE { tbsCertificate, signatureAlgorithm, signature } */
 static inline void
-visit_certificate(struct asn1 *doc, struct cert *c)
+visit_certificate(struct asn1_doc *doc, struct cert *c)
 {
 	REQUIRE_ASN1_SEQ(*doc, cert, {
 		c->tbs = ASN1_PTR(cert);
@@ -231,10 +231,13 @@ visit_certificate(struct asn1 *doc, struct cert *c)
 static int
 walk_visit(const u8 *der, size_t len, struct cert *c)
 {
-	return VISIT_ASN1_DOC(doc, der, len, {
+	struct asn1_doc doc;
+
+	VISIT_ASN1_DOC(doc, der, len, {
 		visit_certificate(&doc, c);
 		ASN1_END(doc);
-	}) ? -1 : 0;
+	});
+	return doc.err ? -1 : 0;
 }
 
 /* ---- the callback -------------------------------------------------------- */
@@ -284,15 +287,15 @@ on_extension(struct event *ev, unsigned int depth, unsigned int tag,
              const u8 *el, const u8 *p, size_t n)
 {
 	struct cert *c = ev->c;
-	struct asn1_error err = { NULL, 0 };
-	struct asn1 v = { el, p + n, &err };
+	struct asn1_doc own = { { NULL, NULL, NULL }, NULL, 0 };
+	struct asn1 v = { el, p + n, &own };
 
 	if (depth == 5 && tag == ASN1_OID) {
 		ev->kind = ext_kind(p, n);
 	} else if (depth == 5 && tag == ASN1_OCTET_STRING) {
 		/* DER in the value: the walk again, from inside it */
 		v.p = p;
-		if (walk_events(&v, depth + 1, ev) || err.code)
+		if (walk_events(&v, depth + 1, ev) || own.err)
 			return -1;
 	} else if (ev->kind == EXT_BASIC_CONSTRAINTS && depth == 7) {
 		int ca;
@@ -307,7 +310,7 @@ on_extension(struct event *ev, unsigned int depth, unsigned int tag,
 	} else if (ev->kind == EXT_SUBJECT_ALT_NAME && depth == 7) {
 		c->names += tag == ASN1_CTX_PRIM(2) || tag == ASN1_CTX_PRIM(7);
 	}
-	return err.code ? -1 : 0;
+	return own.err ? -1 : 0;
 }
 
 static _noinline int
@@ -315,8 +318,8 @@ on_element(struct event *ev, unsigned int depth, unsigned int tag,
            const u8 *el, const u8 *p, size_t n)
 {
 	struct cert *c = ev->c;
-	struct asn1_error err = { NULL, 0 };
-	struct asn1 v = { el, p + n, &err };
+	struct asn1_doc own = { { NULL, NULL, NULL }, NULL, 0 };
+	struct asn1 v = { el, p + n, &own };
 
 	if (depth == 1) {
 		ev->top++;
@@ -384,17 +387,18 @@ on_element(struct event *ev, unsigned int depth, unsigned int tag,
 			c->key = p + 1, c->key_len = n - 1;
 		break;
 	}
-	return err.code ? -1 : 0;
+	return own.err ? -1 : 0;
 }
 
 static int
 walk_callback(const u8 *der, size_t len, struct cert *c)
 {
 	struct event ev = { .c = c };
-	struct asn1_error err = { NULL, 0 };
-	struct asn1 doc = { der, der + len, &err };
+	struct asn1_doc doc;
 
-	if (walk_events(&doc, 0, &ev) || err.code)
+	asn1_open(&doc, der, len);
+
+	if (walk_events(&doc.cur, 0, &ev) || doc.err)
 		return -1;
 	return 0;
 }
@@ -413,7 +417,9 @@ walk_check(const u8 *der, size_t len, struct cert *c)
 static int
 walk_sig(const u8 *der, size_t len, struct cert *c)
 {
-	return VISIT_ASN1_DOC(doc, der, len, {
+	struct asn1_doc doc;
+
+	VISIT_ASN1_DOC(doc, der, len, {
 		REQUIRE_ASN1_SEQ(doc, seq, {
 			REQUIRE_ASN1_BIGNUM(seq, r, size, {
 				c->key = r;
@@ -426,7 +432,8 @@ walk_sig(const u8 *der, size_t len, struct cert *c)
 			ASN1_END(seq);
 		});
 		ASN1_END(doc);
-	}) ? -1 : 0;
+	});
+	return doc.err ? -1 : 0;
 }
 
 /* ---- timing -------------------------------------------------------------- */

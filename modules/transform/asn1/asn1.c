@@ -221,8 +221,8 @@ put_int(struct text *t, const u8 *p, size_t n)
 size_t
 asn1_describe(const u8 *der, size_t len, char *buf, size_t size)
 {
-	struct asn1_error err = { NULL, 0 };
-	struct asn1 c = { der, der + len, &err }, v;
+	struct asn1_doc doc = { { NULL, NULL, NULL }, NULL, 0 };
+	struct asn1 c = { der, der + len, &doc }, v;
 	struct text t = { buf, buf + size, 0 };
 	const char *name;
 	unsigned int tag;
@@ -340,8 +340,8 @@ int
 asn1_check(const u8 *der, size_t bytes, size_t *at)
 {
 	const u8 *ends[CONFIG_CRYPTO_TRANSFORM_ASN1_DEPTH];
-	struct asn1_error err = { NULL, 0 };
-	struct asn1 c = { der, bytes ? der + bytes : der, &err }, v;
+	struct asn1_doc doc = { { NULL, NULL, NULL }, NULL, 0 };
+	struct asn1 c = { der, bytes ? der + bytes : der, &doc }, v;
 	unsigned int depth = 0, tag;
 	const u8 *el;
 
@@ -373,6 +373,6 @@ asn1_check(const u8 *der, size_t bytes, size_t *at)
 		}
 	}
 	if (at)
-		*at = (size_t)(err.at - der);
-	return (int)err.code;
+		*at = (size_t)(doc.at - der);
+	return (int)doc.err;
 }

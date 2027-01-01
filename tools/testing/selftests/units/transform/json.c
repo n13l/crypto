@@ -27,13 +27,9 @@
 #include "../log-capture.h"
 
 /*
- * Off by default. A build without the module names the backend itself, which
- * is all <crypto/json.h> needs to be told, and has yyjson linked in from
+ * The module is off by default. A build without it has yyjson linked in from
  * yyjson.c beside this file instead of from the archive.
  */
-#ifndef CONFIG_CRYPTO_TRANSFORM_JSON
-#define USE_YYJSON 1
-#endif
 #include <crypto/json.h>
 
 #define array_len(a)	(sizeof(a) / sizeof((a)[0]))
@@ -102,16 +98,19 @@ at_end(const char *text, size_t len)
 static int
 parses(const char *text, size_t len)
 {
-	unsigned int rc, ran = 0;
+	struct json_doc doc;
+	unsigned int ran = 0;
 
-	rc = VISIT_JSON_DOC(doc, at_end(text, len), len, {
+	VISIT_JSON_DOC(doc, at_end(text, len), len, {
 		/* a root is there whenever a document is */
-		assert_non_null(doc);
+		assert_non_null(doc.root);
 		ran++;
 	});
 	/* the block runs exactly when the document is one */
-	assert_int_equal(ran, !rc);
-	return !rc;
+	assert_int_equal(ran, !doc.err);
+	/* and what was read is gone with the block either way */
+	assert_null(doc.root);
+	return !doc.err;
 }
 
 /*
@@ -136,19 +135,38 @@ struct text {
 static void
 test_doc(void **state)
 {
-	unsigned int rc;
+	struct json_doc doc;
+	unsigned int seen = 0;
 	JSON_VAL(val);
 
 	(void)state;
-	rc = DOC(doc, "{\"a\":1}", {
-		assert_non_null(doc);
-		assert_true(yyjson_is_obj(doc));
+	memset(&doc, 0xa5, sizeof(doc));
+	DOC(doc, "{\"a\":1}", {
+		/* nothing is wrong with it, and it says so in the block too */
+		assert_int_equal(doc.err, 0);
+		assert_null(doc.at);
+		assert_non_null(doc.root);
+		assert_true(yyjson_is_obj(doc.root));
 
 		/* a value of the caller's own goes where a document does */
-		val = yyjson_obj_get(doc, "a");
+		val = yyjson_obj_get(doc.root, "a");
 		assert_int_equal(yyjson_get_int(val), 1);
+
+		/* a visitor is asked of the document, or of its root */
+		VISIT_JSON_INT(doc, "a", a, { seen += a; });
+		VISIT_JSON_INT(doc.root, "a", a, { seen += 10 * a; });
+		val = doc.root;
+		VISIT_JSON_INT(val, "a", a, { seen += 100 * a; });
 	});
-	assert_false(rc);
+	assert_int_equal(seen, 111);
+	assert_int_equal(doc.err, 0);
+	assert_null(doc.at);
+
+	/* what was read is gone with the block: asked then, it has nothing */
+	assert_null(doc.root);
+	assert_null(doc.mem);
+	VISIT_JSON_INT(doc, "a", a, { fail(); });
+	VISIT_JSON(doc, "a", v, { fail(); });
 
 	/* the library this was linked with is the one the header describes */
 	assert_int_equal(yyjson_version(), YYJSON_VERSION_HEX);
@@ -184,8 +202,10 @@ test_doc_refused(void **state)
 		T("[\"\xc0\x80\"]"), T("[\"\xed\xa0\x80\"]"),
 		T("[\"\xe2\x82\"]"), T("[\"\xf4\x90\x80\x80\"]"),
 	};
-	unsigned int rc, i, seen = 0;
+	struct json_doc doc;
+	unsigned int i, seen = 0;
 	JSON_VAL(val) = NULL;
+	const char *text;
 	int num = 7;
 
 	(void)state;
@@ -195,10 +215,47 @@ test_doc_refused(void **state)
 				 bad[i].text);
 	}
 
-	/* what is refused is not visited, and the visitor says that it was */
-	rc = DOC(doc, "{\"a\":1", { seen++; });
-	assert_true(rc);
+	/*
+	 * What is refused is not visited. Why is in the document, and where:
+	 * the end of a text that stops short, the byte that is wrong in one
+	 * that goes wrong.
+	 */
+	text = at_end("{\"a\":1", 6);
+	VISIT_JSON_DOC(doc, text, 6, { seen++; });
+	assert_int_equal(doc.err, YYJSON_READ_ERROR_UNEXPECTED_END);
+	assert_ptr_equal(doc.at, text + 6);
+	assert_null(doc.root);
+	assert_null(doc.mem);
 	assert_int_equal(seen, 0);
+	text = at_end("{\"a\":x}", 7);
+	VISIT_JSON_DOC(doc, text, 7, { seen++; });
+	assert_int_equal(doc.err, YYJSON_READ_ERROR_UNEXPECTED_CHARACTER);
+	assert_ptr_equal(doc.at, text + 5);
+	text = at_end("{} x", 4);
+	VISIT_JSON_DOC(doc, text, 4, { seen++; });
+	assert_int_equal(doc.err, YYJSON_READ_ERROR_UNEXPECTED_CONTENT);
+	assert_ptr_equal(doc.at, text + 3);
+	assert_int_equal(seen, 0);
+
+	/* no text at all is refused like any, and is nowhere */
+	VISIT_JSON_DOC(doc, guard, 0, { seen++; });
+	assert_true(doc.err);
+	VISIT_JSON_DOC(doc, NULL, 0, { seen++; });
+	assert_true(doc.err);
+	assert_null(doc.at);
+	assert_int_equal(seen, 0);
+
+	/* a document is the next one it is made: nothing is left of the last */
+	DOC(doc, "{\"a\":1}", { seen++; });
+	assert_int_equal(doc.err, 0);
+	assert_null(doc.at);
+	assert_int_equal(seen, 1);
+	seen = 0;
+
+	/* a refused document can be asked, and has nothing in it */
+	DOC(doc, "{\"a\":1", { fail(); });
+	VISIT_JSON(doc, "a", v, { seen++; });
+	VISIT_JSON_INT(doc, "a", n, { seen++; });
 
 	/* a value there is none of can be asked, and has nothing in it */
 	VISIT_JSON(val, "a", v, { seen++; });
@@ -245,21 +302,21 @@ static void
 test_doc_length(void **state)
 {
 	static const char text[] = "{\"a\":1}]]]]";
-	unsigned int rc;
+	struct json_doc doc;
 	int a = 0;
 
 	(void)state;
-	rc = VISIT_JSON_DOC(doc, text, 7, {
+	VISIT_JSON_DOC(doc, text, 7, {
 		JSON_SET_INT(doc, "a", a);
 		assert_int_equal(a, 1);
 	});
-	assert_false(rc);
+	assert_false(doc.err);
 
-	rc = VISIT_JSON_DOC(doc, text, 8, { fail(); });
-	assert_true(rc);
+	VISIT_JSON_DOC(doc, text, 8, { fail(); });
+	assert_true(doc.err);
 
-	rc = VISIT_JSON_DOC(doc, text, 6, { fail(); });
-	assert_true(rc);
+	VISIT_JSON_DOC(doc, text, 6, { fail(); });
+	assert_true(doc.err);
 }
 
 /* the document keeps its own copy: the text may go as soon as it is read */
@@ -267,10 +324,11 @@ static void
 test_doc_owns_text(void **state)
 {
 	char text[] = "{\"name\":\"John\",\"age\":30}";
-	unsigned int rc, seen = 0;
+	struct json_doc doc;
+	unsigned int seen = 0;
 
 	(void)state;
-	rc = VISIT_JSON_DOC(doc, text, sizeof(text) - 1, {
+	VISIT_JSON_DOC(doc, text, sizeof(text) - 1, {
 		/* read without being written to */
 		assert_string_equal(text, "{\"name\":\"John\",\"age\":30}");
 		memset(text, 'X', sizeof(text));
@@ -286,23 +344,24 @@ test_doc_owns_text(void **state)
 		});
 		assert_int_equal(seen, 2);
 	});
-	assert_false(rc);
+	assert_false(doc.err);
 }
 
 /* how many of the visitors find anything under "a" */
 static unsigned int
 visited(const char *text, size_t len)
 {
-	unsigned int rc, seen = 0;
+	struct json_doc doc;
+	unsigned int seen = 0;
 
-	rc = VISIT_JSON_DOC(doc, at_end(text, len), len, {
+	VISIT_JSON_DOC(doc, at_end(text, len), len, {
 		VISIT_JSON(doc, "a", v, { seen++; });
 		VISIT_JSON_INT(doc, "a", n, { seen++; });
 		VISIT_JSON_STR(doc, "a", s, size, { seen++; });
 		VISIT_JSON_OBJ(doc, "a", o, { seen++; });
 		VISIT_JSON_ARRAY(doc, "a", e, { seen++; });
 	});
-	assert_false(rc);
+	assert_false(doc.err);
 	return seen;
 }
 
@@ -386,15 +445,14 @@ test_depth(void **state)
  * valgrind or the address sanitizer reports, and each way out is taken.
  */
 static int
-leaves_by_return(const char *text, size_t len)
+leaves_by_return(struct json_doc *doc, const char *text, size_t len)
 {
-	if (VISIT_JSON_DOC(doc, text, len, {
-		VISIT_JSON_INT(doc, "a", a, {
+	VISIT_JSON_DOC(*doc, text, len, {
+		VISIT_JSON_INT(*doc, "a", a, {
 			return a;
 		});
-	}))
-		return -1;
-	return -2;
+	});
+	return doc->err ? -1 : -2;
 }
 
 static void
@@ -402,70 +460,86 @@ test_doc_scope(void **state)
 {
 	static const char outer[] = "{\"a\":1,\"inner\":\"{\\\"a\\\":2}\"}";
 	const char *text = outer;
-	unsigned int rc, i, opened = 0, sum = 0;
+	struct json_doc doc, inner;
+	unsigned int i, opened = 0, sum = 0;
 
 	(void)state;
-	assert_int_equal(leaves_by_return("{\"a\":5}", 7), 5);
-	assert_int_equal(leaves_by_return("{\"b\":5}", 7), -2);
-	assert_int_equal(leaves_by_return("{\"a\":5", 6), -1);
+	/* the document is the caller's: released all the same, and it says */
+	assert_int_equal(leaves_by_return(&doc, "{\"a\":5}", 7), 5);
+	assert_int_equal(doc.err, 0);
+	assert_null(doc.root);
+	assert_null(doc.mem);
+	assert_int_equal(leaves_by_return(&doc, "{\"b\":5}", 7), -2);
+	assert_int_equal(leaves_by_return(&doc, "{\"a\":5", 6), -1);
+	assert_null(doc.mem);
 
 	/* by break and by continue, which are those of the loop around it */
 	for (i = 0; i < 8; i++) {
-		rc = VISIT_JSON_DOC(doc, outer, sizeof(outer) - 1, {
+		VISIT_JSON_DOC(doc, outer, sizeof(outer) - 1, {
 			opened++;
 			if (i & 1)
 				continue;
 			if (i == 6)
 				break;
 		});
-		assert_false(rc);
+		assert_false(doc.err);
+		assert_null(doc.mem);
 	}
 	assert_int_equal(i, 6);
+	assert_null(doc.mem);
 	assert_int_equal(opened, 7);
 
 	/* by goto */
-	rc = VISIT_JSON_DOC(doc, outer, sizeof(outer) - 1, {
+	VISIT_JSON_DOC(doc, outer, sizeof(outer) - 1, {
 		opened++;
 		goto out;
 	});
 	fail();
 out:
 	assert_int_equal(opened, 8);
+	assert_null(doc.mem);
 
 	/* the text and its length are each asked for once */
 	i = 0;
-	rc = VISIT_JSON_DOC(doc, (i++, text), (sum++, sizeof(outer) - 1), {
+	VISIT_JSON_DOC(doc, (i++, text), (sum++, sizeof(outer) - 1), {
 		sum += 10;
 	});
-	assert_false(rc);
+	assert_false(doc.err);
 	assert_int_equal(i, 1);
 	assert_int_equal(sum, 11);
 
 	/*
-	 * A document inside a document, called what the one around it is: the
-	 * inner one is read from the outer one's memory, and each is released
-	 * at its own closing brace.
+	 * A document inside a document is a document of its own: it is read
+	 * from the outer one's memory, each is released at its own closing
+	 * brace, and what is wrong with one is not wrong with the other.
 	 */
 	sum = 0;
-	rc = VISIT_JSON_DOC(doc, outer, sizeof(outer) - 1, {
+	VISIT_JSON_DOC(doc, outer, sizeof(outer) - 1, {
 		VISIT_JSON_STR(doc, "inner", str, size, {
-			rc = VISIT_JSON_DOC(doc, str, size, {
-				VISIT_JSON_INT(doc, "a", a, { sum += a; });
+			VISIT_JSON_DOC(inner, str, size, {
+				VISIT_JSON_INT(inner, "a", a, { sum += a; });
+				assert_non_null(doc.mem);
 			});
-			assert_false(rc);
+			assert_false(inner.err);
+			assert_null(inner.mem);
+			VISIT_JSON_DOC(inner, str, size - 1, { fail(); });
+			assert_true(inner.err);
+			assert_ptr_equal(inner.at, str + size - 1);
 		});
+		assert_false(doc.err);
 		VISIT_JSON_INT(doc, "a", a, { sum += 10 * a; });
 	});
-	assert_false(rc);
+	assert_false(doc.err);
+	assert_true(inner.err);
 	assert_int_equal(sum, 12);
 
 	/* a comma in the block is a comma */
-	rc = VISIT_JSON_DOC(doc, outer, sizeof(outer) - 1, {
+	VISIT_JSON_DOC(doc, outer, sizeof(outer) - 1, {
 		int x = 1, y = 2;
 
 		sum = x + y;
 	});
-	assert_false(rc);
+	assert_false(doc.err);
 	assert_int_equal(sum, 3);
 }
 
@@ -474,11 +548,12 @@ out:
 static void
 test_visit(void **state)
 {
-	unsigned int rc, seen = 0;
+	struct json_doc doc;
+	unsigned int seen = 0;
 
 	(void)state;
 	NEEDS_DEPTH(2);
-	rc = DOC(doc, "{\"n\":7,\"s\":\"x\",\"z\":null,\"o\":{},\"a\":[],"
+	DOC(doc, "{\"n\":7,\"s\":\"x\",\"z\":null,\"o\":{},\"a\":[],"
 		      "\"f\":false}", {
 		/* any value at all, of whatever type */
 		VISIT_JSON(doc, "n", v, {
@@ -517,7 +592,7 @@ test_visit(void **state)
 		VISIT_JSON(doc, "", v, { seen++; });
 		assert_int_equal(seen, 6);
 	});
-	assert_false(rc);
+	assert_false(doc.err);
 }
 
 static int
@@ -533,29 +608,29 @@ int_at(yyjson_val *doc, const char *key)
 static void
 test_keys(void **state)
 {
-	unsigned int rc;
+	struct json_doc doc;
 
 	(void)state;
-	rc = DOC(doc, "{\"a\":1,\"A\":2,\"ab\":3,\"\":4,\"\\u0062\":5,"
+	DOC(doc, "{\"a\":1,\"A\":2,\"ab\":3,\"\":4,\"\\u0062\":5,"
 		      "\"caf\\u00e9\":6,\"k\\u0000x\":7,\"a\":8,\" a\":9}", {
 		/* of two members with one name, the first */
-		assert_int_equal(int_at(doc, "a"), 1);
-		assert_int_equal(int_at(doc, "A"), 2);
-		assert_int_equal(int_at(doc, "ab"), 3);
-		assert_int_equal(int_at(doc, ""), 4);
+		assert_int_equal(int_at(doc.root, "a"), 1);
+		assert_int_equal(int_at(doc.root, "A"), 2);
+		assert_int_equal(int_at(doc.root, "ab"), 3);
+		assert_int_equal(int_at(doc.root, ""), 4);
 		/* an escape in a key is the character it stands for */
-		assert_int_equal(int_at(doc, "b"), 5);
-		assert_int_equal(int_at(doc, "caf\xc3\xa9"), 6);
-		assert_int_equal(int_at(doc, " a"), 9);
+		assert_int_equal(int_at(doc.root, "b"), 5);
+		assert_int_equal(int_at(doc.root, "caf\xc3\xa9"), 6);
+		assert_int_equal(int_at(doc.root, " a"), 9);
 
-		assert_int_equal(int_at(doc, "abc"), -1);
-		assert_int_equal(int_at(doc, "B"), -1);
-		assert_int_equal(int_at(doc, "a "), -1);
-		assert_int_equal(int_at(doc, "cafe"), -1);
+		assert_int_equal(int_at(doc.root, "abc"), -1);
+		assert_int_equal(int_at(doc.root, "B"), -1);
+		assert_int_equal(int_at(doc.root, "a "), -1);
+		assert_int_equal(int_at(doc.root, "cafe"), -1);
 		/* a key with a NUL in it is not the key that stops there */
-		assert_int_equal(int_at(doc, "k"), -1);
+		assert_int_equal(int_at(doc.root, "k"), -1);
 	});
-	assert_false(rc);
+	assert_false(doc.err);
 }
 
 /* ---- VISIT_JSON_STR ---------------------------------------------------- */
@@ -590,54 +665,54 @@ test_str(void **state)
 					     "a", "missing" };
 	/* U+00E9, U+20AC, U+1F600: two, three and four bytes */
 	static const char utf8[] = "\xc3\xa9\xe2\x82\xac\xf0\x9f\x98\x80";
-	unsigned int rc;
+	struct json_doc doc;
 	struct seen_str got;
 	unsigned int i;
 
 	(void)state;
 	NEEDS_DEPTH(2);
-	rc = DOC(doc, "{\"name\":\"John\",\"empty\":\"\","
+	DOC(doc, "{\"name\":\"John\",\"empty\":\"\","
 		      "\"esc\":\"a\\\"b\\\\c\\/d\\b\\f\\n\\r\\t\","
 		      "\"uni\":\"\\u00e9\\u20ac\\ud83d\\ude00\","
 		      "\"raw\":\"\xc3\xa9\xe2\x82\xac\xf0\x9f\x98\x80\","
 		      "\"nul\":\"a\\u0000b\","
 		      "\"n\":1,\"r\":1.5,\"t\":true,\"f\":false,\"z\":null,"
 		      "\"o\":{\"name\":\"x\"},\"a\":[\"x\"]}", {
-		got = str_at(doc, "name");
+		got = str_at(doc.root, "name");
 		assert_int_equal(got.times, 1);
 		assert_int_equal(got.len, 4);
 		assert_memory_equal(got.text, "John", 4);
 
 		/* an empty string is a string */
-		got = str_at(doc, "empty");
+		got = str_at(doc.root, "empty");
 		assert_int_equal(got.times, 1);
 		assert_int_equal(got.len, 0);
 
 		/* escapes are undone */
-		got = str_at(doc, "esc");
+		got = str_at(doc.root, "esc");
 		assert_int_equal(got.times, 1);
 		assert_int_equal(got.len, 12);
 		assert_memory_equal(got.text, "a\"b\\c/d\b\f\n\r\t", 12);
 
 		/* \u, a surrogate pair included, is UTF-8, as raw bytes are */
-		got = str_at(doc, "uni");
+		got = str_at(doc.root, "uni");
 		assert_int_equal(got.len, 9);
 		assert_memory_equal(got.text, utf8, 9);
-		got = str_at(doc, "raw");
+		got = str_at(doc.root, "raw");
 		assert_int_equal(got.len, 9);
 		assert_memory_equal(got.text, utf8, 9);
 
 		/* the size is the length: a string may hold a NUL */
-		got = str_at(doc, "nul");
+		got = str_at(doc.root, "nul");
 		assert_int_equal(got.times, 1);
 		assert_int_equal(got.len, 3);
 		assert_memory_equal(got.text, "a\0b", 3);
 
 		/* what is not a string is not visited, nor is nothing */
 		for (i = 0; i < array_len(other); i++)
-			assert_int_equal(str_at(doc, other[i]).times, 0);
+			assert_int_equal(str_at(doc.root, other[i]).times, 0);
 	});
-	assert_false(rc);
+	assert_false(doc.err);
 }
 
 /* ---- VISIT_JSON_INT, JSON_SET_INT -------------------------------------- */
@@ -654,11 +729,12 @@ test_int(void **state)
 	};
 	static const char *const other[] = { "real", "exp", "frac", "str", "t",
 					     "f", "z", "o", "a", "missing" };
-	unsigned int rc, i, seen;
+	struct json_doc doc;
+	unsigned int i, seen;
 
 	(void)state;
 	NEEDS_DEPTH(2);
-	rc = DOC(doc, "{\"zero\":0,\"age\":30,\"neg\":-7,\"max\":2147483647,"
+	DOC(doc, "{\"zero\":0,\"age\":30,\"neg\":-7,\"max\":2147483647,"
 		      "\"min\":-2147483648,\"real\":1.5,\"exp\":1e2,"
 		      "\"frac\":2.0,"
 		      "\"str\":\"30\",\"t\":true,\"f\":false,\"z\":null,"
@@ -682,7 +758,7 @@ test_int(void **state)
 			assert_int_equal(seen, 0);
 		}
 	});
-	assert_false(rc);
+	assert_false(doc.err);
 }
 
 static void
@@ -695,10 +771,10 @@ test_set_int(void **state)
 		u8		small;
 		short		gone;
 	} e = { -1, 99, -1, 9, 5 };
-	unsigned int rc;
+	struct json_doc doc;
 
 	(void)state;
-	rc = DOC(doc, "{\"age\":30,\"count\":4,\"big\":-5,\"small\":7,"
+	DOC(doc, "{\"age\":30,\"count\":4,\"big\":-5,\"small\":7,"
 		      "\"real\":1.5,\"str\":\"1\",\"z\":null,\"t\":true}", {
 		/* into whatever the caller keeps its number in */
 		JSON_SET_INT(doc, "age", e.age);
@@ -718,7 +794,7 @@ test_set_int(void **state)
 		JSON_SET_INT(doc, "missing", e.gone);
 		assert_int_equal(e.gone, 5);
 	});
-	assert_false(rc);
+	assert_false(doc.err);
 }
 
 /* ---- VISIT_JSON_OBJ ---------------------------------------------------- */
@@ -733,12 +809,13 @@ test_obj(void **state)
 		unsigned int	name_len, city_len;
 		int		age;
 	} e;
-	unsigned int rc, i, seen = 0;
+	struct json_doc doc;
+	unsigned int i, seen = 0;
 
 	(void)state;
 	NEEDS_DEPTH(3);
 	memset(&e, 0, sizeof(e));
-	rc = DOC(doc, "{\"employee\":{\"name\":\"John\",\"age\":30,"
+	DOC(doc, "{\"employee\":{\"name\":\"John\",\"age\":30,"
 		      "\"city\":\"NYC\"},"
 		      "\"list\":[{\"name\":\"x\"}],\"s\":\"{}\",\"n\":1,"
 		      "\"z\":null,"
@@ -773,7 +850,7 @@ test_obj(void **state)
 			assert_int_equal(seen, 0);
 		}
 	});
-	assert_false(rc);
+	assert_false(doc.err);
 }
 
 /* ---- VISIT_JSON_ARRAY -------------------------------------------------- */
@@ -786,11 +863,12 @@ test_array(void **state)
 					     "array", "true", "real", "sint" };
 	static const char *const other[] = { "none", "o", "s", "n", "z",
 					     "missing" };
-	unsigned int rc, i, n;
+	struct json_doc doc;
+	unsigned int i, n;
 
 	(void)state;
 	NEEDS_DEPTH(3);
-	rc = DOC(doc, "{\"cars\":[\"Ford\",\"BMW\",\"Fiat\"],\"none\":[],"
+	DOC(doc, "{\"cars\":[\"Ford\",\"BMW\",\"Fiat\"],\"none\":[],"
 		      "\"mixed\":[1,\"a\",null,{},[],true,0.5,-1],"
 		      "\"o\":{\"0\":\"x\"},\"s\":\"[1]\",\"n\":3,\"z\":null}", {
 		/* each element once, in the order written */
@@ -839,7 +917,7 @@ test_array(void **state)
 		});
 		assert_int_equal(n, 3);
 	});
-	assert_false(rc);
+	assert_false(doc.err);
 }
 
 /* a document the shape of a JWK set (RFC 7517): arrays in objects in arrays */
@@ -848,11 +926,12 @@ test_nested(void **state)
 {
 	static const char *const kty[] = { "EC", "RSA", "oct" };
 	static const unsigned int nops[] = { 2, 1, 0 };
-	unsigned int rc, keys = 0, ops, all = 0;
+	struct json_doc doc;
+	unsigned int keys = 0, ops, all = 0;
 
 	(void)state;
 	NEEDS_DEPTH(4);
-	rc = DOC(doc, "{\"keys\":[\n"
+	DOC(doc, "{\"keys\":[\n"
 		      "  {\"kty\":\"EC\",\"crv\":\"P-256\",\"kid\":\"1\","
 		      "\"key_ops\":[\"sign\",\"verify\"]},\n"
 		      "  {\"kty\":\"RSA\",\"e\":\"AQAB\",\"kid\":\"2\","
@@ -882,7 +961,7 @@ test_nested(void **state)
 		assert_int_equal(keys, 3);
 		assert_int_equal(all, 3);
 	});
-	assert_false(rc);
+	assert_false(doc.err);
 }
 
 /*
@@ -894,13 +973,13 @@ static void
 test_names(void **state)
 {
 	static const char *const names[] = { "s", "n" };
-	unsigned int rc;
+	struct json_doc doc;
 	int inner = 0, outer = 0, sum = 0, n = 0;
 	unsigned int i = 0, seen = 0;
 
 	(void)state;
 	NEEDS_DEPTH(3);
-	rc = DOC(doc, "{\"o\":{\"s\":\"x\",\"n\":5,\"a\":[1,2],"
+	DOC(doc, "{\"o\":{\"s\":\"x\",\"n\":5,\"a\":[1,2],"
 		      "\"o\":{\"n\":6}},"
 		      "\"s\":\"top\",\"n\":9}", {
 		/* a value called what VISIT_JSON_STR and _INT call theirs */
@@ -974,7 +1053,7 @@ test_names(void **state)
 		assert_int_equal(i, 2);
 		assert_int_equal(seen, 2);
 	});
-	assert_false(rc);
+	assert_false(doc.err);
 }
 
 /* ---- tracing ----------------------------------------------------------- */
@@ -982,7 +1061,7 @@ test_names(void **state)
 static void
 test_trace_object(void **state)
 {
-	unsigned int rc;
+	struct json_doc doc;
 	JSON_VAL(it);
 	JSON_VAL(v);
 	const char *k = "name";
@@ -990,11 +1069,11 @@ test_trace_object(void **state)
 	(void)state;
 	NEEDS_DEPTH(3);
 	log_capture(logged, sizeof(logged));
-	rc = DOC(doc, "{\"employee\":{\"name\":\"John\",\"age\":30,"
+	DOC(doc, "{\"employee\":{\"name\":\"John\",\"age\":30,"
 		      "\"tags\":[]},"
 		      "\"name\":\"top\",\"n\":-1,\"z\":null}", {
 		/* an object: itself, then a line for each member */
-		v = yyjson_obj_get(doc, "employee");
+		v = yyjson_obj_get(doc.root, "employee");
 		JSON_TRACE_OBJECT("employee", v);
 		assert_logged(LOGGED("json employee: (3) <object>\n"
 				     "json employee: name <string>\n"
@@ -1002,15 +1081,15 @@ test_trace_object(void **state)
 				     "json employee: tags <array>\n"));
 
 		/* a string: its text and length. The names test the macro's */
-		it = yyjson_obj_get(doc, k);
+		it = yyjson_obj_get(doc.root, k);
 		JSON_TRACE_OBJECT(k, it);
 		assert_logged(LOGGED("json name: top(3) <string>\n"));
 
 		/* neither text nor members is still one well-formed line */
-		v = yyjson_obj_get(doc, "z");
+		v = yyjson_obj_get(doc.root, "z");
 		JSON_TRACE_OBJECT("z", v);
 		assert_traced("z", "null");
-		v = yyjson_obj_get(doc, "n");
+		v = yyjson_obj_get(doc.root, "n");
 		JSON_TRACE_OBJECT("n", v);
 		assert_traced("n", "sint");
 
@@ -1022,7 +1101,7 @@ test_trace_object(void **state)
 
 		/* and so is each member of an object */
 		log_capture_caps(LOG_CAP_LEVEL);
-		v = yyjson_obj_get(doc, "employee");
+		v = yyjson_obj_get(doc.root, "employee");
 		JSON_TRACE_OBJECT("employee", v);
 		assert_logged(LOGGED("debug1: json employee: (3) <object>\n"
 				     "debug1: json employee: name <string>\n"
@@ -1038,7 +1117,7 @@ test_trace_object(void **state)
 		JSON_TRACE_OBJECT(k, it);
 		assert_logged("");
 	});
-	assert_false(rc);
+	assert_false(doc.err);
 	log_release();
 }
 
@@ -1046,12 +1125,13 @@ test_trace_object(void **state)
 static void
 test_trace(void **state)
 {
-	unsigned int rc, seen = 0;
+	struct json_doc doc;
+	unsigned int seen = 0;
 
 	(void)state;
 	NEEDS_DEPTH(2);
 	log_capture(logged, sizeof(logged));
-	rc = DOC(doc, "{\"name\":\"John\",\"o\":{\"a\":1}}", {
+	DOC(doc, "{\"name\":\"John\",\"o\":{\"a\":1}}", {
 		/* reading the document is not a visit: nothing so far */
 		assert_logged("");
 
@@ -1080,7 +1160,7 @@ test_trace(void **state)
 		assert_logged("");
 		assert_int_equal(seen, 4);
 	});
-	assert_false(rc);
+	assert_false(doc.err);
 	log_release();
 }
 
@@ -1119,11 +1199,12 @@ test_real(void **state)
 		0.30000000000000004, 123456789012345678901234567890.0, 1e2,
 		-0.0,
 	};
-	unsigned int rc, n = 0;
+	struct json_doc doc;
+	unsigned int n = 0;
 
 	(void)state;
 	NEEDS_DEPTH(2);
-	rc = DOC(doc, "{\"r\":[0.1,-2.5e-3,3.141592653589793,1e308,"
+	DOC(doc, "{\"r\":[0.1,-2.5e-3,3.141592653589793,1e308,"
 		      "1.7976931348623157e308,2.2250738585072014e-308,5e-324,"
 		      "0.30000000000000004,123456789012345678901234567890,1e2,"
 		      "-0.0]}", {
@@ -1138,7 +1219,7 @@ test_real(void **state)
 		});
 		assert_int_equal(n, array_len(want));
 	});
-	assert_false(rc);
+	assert_false(doc.err);
 }
 
 #if !YYJSON_DISABLE_WRITER
@@ -1211,21 +1292,22 @@ test_writer(void **state)
 static void
 test_utils(void **state)
 {
-	unsigned int rc;
+	struct json_doc doc;
 	JSON_VAL(v);
 
 	(void)state;
 	NEEDS_DEPTH(3);
-	rc = DOC(doc, "{\"keys\":[{\"kty\":\"EC\"},"
+	DOC(doc, "{\"keys\":[{\"kty\":\"EC\"},"
 		      "{\"kty\":\"RSA\",\"a/b\":7}]}", {
-		v = yyjson_ptr_get(doc, "/keys/1/kty");
+		v = yyjson_ptr_get(doc.root, "/keys/1/kty");
 		assert_string_equal(yyjson_get_str(v), "RSA");
-		v = yyjson_ptr_get(doc, "/keys/1");
+		v = yyjson_ptr_get(doc.root, "/keys/1");
 		assert_int_equal(int_at(v, "a/b"), 7);
-		assert_true(yyjson_is_int(yyjson_ptr_get(doc, "/keys/1/a~1b")));
-		assert_null(yyjson_ptr_get(doc, "/keys/2/kty"));
+		assert_true(yyjson_is_int(yyjson_ptr_get(doc.root,
+							 "/keys/1/a~1b")));
+		assert_null(yyjson_ptr_get(doc.root, "/keys/2/kty"));
 	});
-	assert_false(rc);
+	assert_false(doc.err);
 }
 
 #endif /* !YYJSON_DISABLE_UTILS */

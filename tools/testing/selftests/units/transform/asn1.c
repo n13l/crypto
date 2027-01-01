@@ -120,8 +120,8 @@ at_end(const void *bytes, size_t len)
  * does and all that it does. The visitor itself is test_doc_visitor()'s, and
  * the certificate's.
  */
-#define DOC(doc) struct asn1_error doc##_error; struct asn1 doc
-#define OPEN(doc, pdu, bytes) asn1_open(&doc, &doc##_error, pdu, bytes)
+#define DOC(doc) struct asn1_doc doc
+#define OPEN(doc, pdu, bytes) asn1_open(&doc, pdu, bytes)
 
 #define BYTES(...) ((const u8[]){ __VA_ARGS__ })
 #define LOAD(doc, ...) \
@@ -252,7 +252,9 @@ test_doc(void **state)
 static unsigned int
 visit_sig(const u8 *der, size_t len, size_t *bytes)
 {
-	return VISIT_ASN1_DOC(doc, der, len, {
+	struct asn1_doc doc;
+
+	VISIT_ASN1_DOC(doc, der, len, {
 		REQUIRE_ASN1_SEQ(doc, seq, {
 			REQUIRE_ASN1_BIGNUM(seq, r, rlen, { *bytes += rlen; });
 			REQUIRE_ASN1_BIGNUM(seq, s, slen, { *bytes += slen; });
@@ -260,25 +262,41 @@ visit_sig(const u8 *der, size_t len, size_t *bytes)
 		});
 		ASN1_END(doc);
 	});
+	return doc.err;
 }
 
-/* a block left by return: there is nothing of the document to leave behind */
+/* a block left by return: the document is the caller's, and says why */
 static int
-leading_int(const u8 *der, size_t len)
+leading_int(struct asn1_doc *doc, const u8 *der, size_t len)
 {
-	if (VISIT_ASN1_DOC(doc, der, len, {
-		REQUIRE_ASN1_INT(doc, n, {
+	VISIT_ASN1_DOC(*doc, der, len, {
+		REQUIRE_ASN1_INT(*doc, n, {
 			return (int)n;
 		});
-	}))
-		return -1;
-	return -2;
+	});
+	return -1;
+}
+
+/* a run, for a function that is handed one and not told which */
+static s64
+sum_ints(struct asn1 *c)
+{
+	s64 sum = 0;
+
+	VISIT_ASN1_ARRAY(*c, ASN1_INTEGER, el, {
+		VISIT_ASN1_DER(el, val, el.p - 2, 3, {
+			REQUIRE_ASN1_INT(val, n, { sum += n; });
+		});
+	});
+	return sum;
 }
 
 static void
 test_doc_visitor(void **state)
 {
 	static const u8 two[] = { 0x02, 0x01, 0x05, 0x02, 0x01, 0x07 };
+	struct { int before; struct asn1_doc doc; int after; } kept;
+	struct asn1_doc doc, inner;
 	const u8 *der, *at = NULL, *in = NULL;
 	unsigned int err, i, ran = 0, opened = 0;
 	size_t bytes = 0, len;
@@ -286,7 +304,7 @@ test_doc_visitor(void **state)
 
 	(void)state;
 
-	/* what it is worth is what was wrong with the document: nothing */
+	/* what was wrong with a document is in the document: nothing */
 	der = at_end(asn1_ecdsa_sig, sizeof(asn1_ecdsa_sig));
 	assert_int_equal(visit_sig(der, sizeof(asn1_ecdsa_sig), &bytes), 0);
 	assert_true(bytes >= 62 && bytes <= 64);
@@ -309,27 +327,34 @@ test_doc_visitor(void **state)
 	}
 
 	/* no bytes at all are a document, of no elements, and its block runs */
-	err = VISIT_ASN1_DOC(doc, NULL, 0, {
+	memset(&doc, 0xa5, sizeof(doc));
+	VISIT_ASN1_DOC(doc, NULL, 0, {
 		assert_true(ASN1_DONE(doc));
 		assert_null(ASN1_PTR(doc));
 		assert_int_equal(ASN1_END(doc), 1);
 		ran++;
 	});
-	assert_int_equal(err, 0);
-	err = VISIT_ASN1_DOC(doc, guard, 0, {
+	assert_int_equal(doc.err, 0);
+	assert_null(doc.at);
+	memset(&doc, 0xa5, sizeof(doc));
+	VISIT_ASN1_DOC(doc, guard, 0, {
 		assert_true(ASN1_DONE(doc));
 		ran += VISIT_ASN1_INT(doc, n, { fail(); });
 		ran++;
 	});
-	assert_int_equal(err, 0);
+	assert_int_equal(doc.err, 0);
+	assert_null(doc.at);
 	assert_int_equal(ran, 2);
 
 	/*
-	 * The error is the document's, asked of any run of it, and where it
-	 * happened is asked inside: after the block there is only the code.
+	 * The error is the document's. It is there as soon as it happens,
+	 * for the block to see, in the document or through any run of it, and
+	 * it is there when the block is over, with the element it was.
 	 */
 	der = at_end(BYTES(0x30, 0x03, 0x02, 0x01, 0x05), 5);
-	err = VISIT_ASN1_DOC(doc, der, 5, {
+	VISIT_ASN1_DOC(doc, der, 5, {
+		assert_int_equal(doc.err, 0);
+		assert_null(doc.at);
 		assert_int_equal(ASN1_ERROR(doc), 0);
 		assert_null(ASN1_ERROR_AT(doc));
 		REQUIRE_ASN1_SEQ(doc, seq, {
@@ -337,48 +362,90 @@ test_doc_visitor(void **state)
 			/* a second INTEGER, which is not there */
 			REQUIRE_ASN1_INT(seq, n, { fail(); });
 			assert_int_equal(ASN1_ERROR(seq), ASN1_E_MISSING);
+			assert_int_equal(doc.err, ASN1_E_MISSING);
 			in = ASN1_ERROR_AT(seq);
 		});
 		assert_int_equal(ASN1_ERROR(doc), ASN1_E_MISSING);
 		at = ASN1_ERROR_AT(doc);
 	});
-	assert_int_equal(err, ASN1_E_MISSING);
+	assert_int_equal(doc.err, ASN1_E_MISSING);
+	assert_ptr_equal(doc.at, der + 5);
 	assert_int_equal(sum, 5);
-	assert_ptr_equal(at, der + 5);
-	assert_ptr_equal(in, at);
+	assert_ptr_equal(at, doc.at);
+	assert_ptr_equal(in, doc.at);
 
-	/* ASN1_FAIL() is the caller's own, and is what the visitor is worth */
-	err = VISIT_ASN1_DOC(doc, der, 5, {
+	/* the first error is the one kept, whatever comes after it */
+	VISIT_ASN1_DOC(doc, der, 5, {
+		REQUIRE_ASN1_NULL(doc, { fail(); });
+		REQUIRE_ASN1_SEQ(doc, seq, { fail(); });
+		ASN1_FAIL(doc);
+	});
+	assert_int_equal(doc.err, ASN1_E_MISSING);
+	assert_ptr_equal(doc.at, der);
+
+	/* ASN1_FAIL() is the caller's own, and is in the document like any */
+	VISIT_ASN1_DOC(doc, der, 5, {
 		REQUIRE_ASN1_SEQ(doc, seq, { ASN1_FAIL(seq); });
 	});
-	assert_int_equal(err, ASN1_E_REFUSED);
+	assert_int_equal(doc.err, ASN1_E_REFUSED);
+	assert_ptr_equal(doc.at, der + 2);
+
+	/* a document is the next one it is made: nothing is left of the last */
+	VISIT_ASN1_DOC(doc, der, 5, {
+		REQUIRE_ASN1_SEQ(doc, seq, { });
+		ASN1_END(doc);
+	});
+	assert_int_equal(doc.err, 0);
+	assert_null(doc.at);
 
 	/* the bytes and their number are each asked for once */
-	i = 0;
-	err = VISIT_ASN1_DOC(doc, (i++, der), (i++, (size_t)5), {
+	i = ran = 0;
+	VISIT_ASN1_DOC(doc, (i++, der), (ran++, (size_t)5), {
 		REQUIRE_ASN1_SEQ(doc, seq, { });
 	});
-	assert_int_equal(err, 0);
-	assert_int_equal(i, 2);
+	assert_int_equal(doc.err, 0);
+	assert_int_equal(i, 1);
+	assert_int_equal(ran, 1);
 
-	/* a document may be called what its bytes are called */
-	sum = 0;
-	err = VISIT_ASN1_DOC(der, der, 5, {
-		REQUIRE_ASN1_SEQ(der, seq, {
-			REQUIRE_ASN1_INT(seq, n, { sum += n; });
-		});
-		ASN1_END(der);
+	/*
+	 * The document is a run, its own: what is asked of a run is asked of
+	 * it, and ASN1_CUR() is that run for what takes a pointer to one.
+	 */
+	VISIT_ASN1_DOC(doc, two, sizeof(two), {
+		assert_ptr_equal(ASN1_CUR(doc), &doc.cur);
+		assert_ptr_equal(doc.cur.doc, &doc);
+		assert_ptr_equal(ASN1_PTR(doc), two);
+		assert_int_equal(ASN1_LEFT(doc), sizeof(two));
+		assert_int_equal(ASN1_TAG(doc), ASN1_INTEGER);
+		assert_int_equal(sum_ints(ASN1_CUR(doc)), 12);
+		assert_true(ASN1_DONE(doc));
+		ASN1_END(doc);
 	});
-	assert_int_equal(err, 0);
-	assert_int_equal(sum, 5);
+	assert_int_equal(doc.err, 0);
+	VISIT_ASN1_DOC(doc, der, 5, {
+		REQUIRE_ASN1_SEQ(doc, seq, {
+			assert_ptr_equal(ASN1_CUR(seq), &seq);
+			assert_ptr_equal(seq.doc, &doc);
+			assert_int_equal(sum_ints(ASN1_CUR(seq)), 5);
+			assert_int_equal(sum_ints(&seq), 0);
+		});
+	});
+	assert_int_equal(doc.err, 0);
 
-	/* it is an expression like any other, and left like any block */
-	assert_int_equal(leading_int(two, sizeof(two)), 5);
-	assert_int_equal(leading_int(two + 3, 3), 7);
-	assert_int_equal(leading_int(two, 2), -1);
-	assert_int_equal(leading_int(der, 5), -1);
+	/* a block is left like any block, and the document says what it met */
+	assert_int_equal(leading_int(&doc, two, sizeof(two)), 5);
+	assert_int_equal(doc.err, 0);
+	assert_int_equal(leading_int(&doc, two + 3, 3), 7);
+	assert_int_equal(doc.err, 0);
+	assert_int_equal(leading_int(&doc, two, 2), -1);
+	assert_int_equal(doc.err, ASN1_E_TRUNCATED);
+	assert_ptr_equal(doc.at, two);
+	assert_int_equal(leading_int(&doc, der, 5), -1);
+	assert_int_equal(doc.err, ASN1_E_MISSING);
+	assert_ptr_equal(doc.at, der);
+	sum = 5;
 	for (i = 0; i < 8; i++) {
-		err = VISIT_ASN1_DOC(doc, two, sizeof(two), {
+		VISIT_ASN1_DOC(doc, two, sizeof(two), {
 			opened++;
 			if (i & 1)
 				continue;
@@ -386,18 +453,30 @@ test_doc_visitor(void **state)
 				break;
 			REQUIRE_ASN1_INT(doc, n, { sum += n; });
 		});
-		assert_int_equal(err, 0);
+		assert_int_equal(doc.err, 0);
 	}
 	assert_int_equal(i, 6);
 	assert_int_equal(opened, 7);
 	assert_int_equal(sum, 5 + 3 * 5);
-	err = VISIT_ASN1_DOC(doc, two, sizeof(two), {
+	VISIT_ASN1_DOC(doc, two, sizeof(two), {
 		opened++;
 		goto out;
 	});
 	fail();
 out:
 	assert_int_equal(opened, 8);
+
+	/* a document lives where the caller puts it, and in no more room */
+	kept.before = kept.after = 0x5a5a5a5a;
+	VISIT_ASN1_DOC(kept.doc, der, 5, {
+		REQUIRE_ASN1_SEQ(kept.doc, seq, {
+			REQUIRE_ASN1_NULL(seq, { fail(); });
+		});
+	});
+	assert_int_equal(kept.doc.err, ASN1_E_MISSING);
+	assert_ptr_equal(kept.doc.at, der + 2);
+	assert_int_equal(kept.before, 0x5a5a5a5a);
+	assert_int_equal(kept.after, 0x5a5a5a5a);
 
 	/*
 	 * A document read inside another's block is a document of its own:
@@ -406,28 +485,27 @@ out:
 	 */
 	der = at_end(BYTES(0x04, 0x03, 0x02, 0x01, 0x80, 0x05, 0x00), 7);
 	ran = 0;
-	err = VISIT_ASN1_DOC(doc, der, 7, {
+	VISIT_ASN1_DOC(doc, der, 7, {
 		REQUIRE_ASN1_OCTETS(doc, buf, size, {
-			unsigned int inner;
-
 			/* INTEGER -128, where a BOOLEAN is required */
-			inner = VISIT_ASN1_DOC(doc, buf, size, {
-				REQUIRE_ASN1_BOOL(doc, b, { fail(); });
-				assert_int_equal(ASN1_ERROR(doc),
+			VISIT_ASN1_DOC(inner, buf, size, {
+				REQUIRE_ASN1_BOOL(inner, b, { fail(); });
+				assert_int_equal(ASN1_ERROR(inner),
 				                 ASN1_E_MISSING);
 			});
-			assert_int_equal(inner, ASN1_E_MISSING);
 			ran++;
 		});
 		assert_int_equal(ASN1_ERROR(doc), 0);
 		REQUIRE_ASN1_NULL(doc, { ran++; });
 		ASN1_END(doc);
 	});
-	assert_int_equal(err, 0);
+	assert_int_equal(doc.err, 0);
+	assert_int_equal(inner.err, ASN1_E_MISSING);
+	assert_ptr_equal(inner.at, der + 2);
 	assert_int_equal(ran, 2);
 
 	ran = 0;
-	err = VISIT_ASN1_DOC(doc, der, 7, {
+	VISIT_ASN1_DOC(doc, der, 7, {
 		REQUIRE_ASN1_OCTETS(doc, buf, size, {
 			VISIT_ASN1_DER(doc, val, buf, size, {
 				REQUIRE_ASN1_BOOL(val, b, { fail(); });
@@ -436,21 +514,20 @@ out:
 		});
 		/* the run that met it is empty; the one around it goes on */
 		REQUIRE_ASN1_NULL(doc, { ran++; });
-		at = ASN1_ERROR_AT(doc);
 	});
-	assert_int_equal(err, ASN1_E_MISSING);
+	assert_int_equal(doc.err, ASN1_E_MISSING);
 	assert_int_equal(ran, 2);
-	assert_ptr_equal(at, der + 2);
+	assert_ptr_equal(doc.at, der + 2);
 
 	/* a comma in the block is a comma */
-	err = VISIT_ASN1_DOC(doc, two, sizeof(two), {
+	VISIT_ASN1_DOC(doc, two, sizeof(two), {
 		s64 x = 0, y = 0;
 
 		REQUIRE_ASN1_INT(doc, n, { x = n; });
 		REQUIRE_ASN1_INT(doc, n, { y = n; });
 		sum = x * 10 + y;
 	});
-	assert_int_equal(err, 0);
+	assert_int_equal(doc.err, 0);
 	assert_int_equal(sum, 57);
 }
 
@@ -625,8 +702,8 @@ test_lengths_against_reference(void **state)
 	for (unsigned int a = 0; a < array_len(avails); a++) {
 		size_t avail = avails[a], hdr = 0, len = 0;
 		u8 *p = room(avail);
-		struct asn1_error err = { NULL, 0 };
-		struct asn1 c = { p, p + avail, &err }, v;
+		struct asn1_doc doc = { { NULL, NULL, NULL }, NULL, 0 };
+		struct asn1 c = { p, p + avail, &doc }, v;
 		u8 head[6] = { 0x04, (u8)b1, edge[e % 5], edge[e / 5 % 5],
 		               edge[e / 25 % 5], edge[e / 125] };
 		unsigned int want, tag = 0;
@@ -638,21 +715,21 @@ test_lengths_against_reference(void **state)
 
 		if (!avail) {
 			assert_int_equal(got, 0);
-			assert_int_equal(err.code, 0);
+			assert_int_equal(doc.err, 0);
 			continue;
 		}
 		assert_int_equal(tag, 0x04);
-		assert_int_equal(err.code, want);
+		assert_int_equal(doc.err, want);
 		assert_int_equal(got, !want);
 		if (want) {
-			assert_ptr_equal(err.at, p);
+			assert_ptr_equal(doc.at, p);
 			assert_ptr_equal(c.p, c.e);
 			refused++;
 		} else {
 			assert_ptr_equal(v.p, p + hdr);
 			assert_ptr_equal(v.e, p + hdr + len);
 			assert_ptr_equal(c.p, v.e);
-			assert_ptr_equal(v.err, &err);
+			assert_ptr_equal(v.doc, &doc);
 			accepted++;
 		}
 	}
@@ -2148,7 +2225,7 @@ test_names(void **state)
 		unsigned int which = 0;
 
 		LOAD(doc, 0x05, 0x00, 0x05, 0x00);
-		runs[0] = runs[1] = doc;
+		runs[0] = runs[1] = doc.cur;
 		r = VISIT_ASN1_NULL(runs[which++], { });
 		assert_int_equal(r, 1);
 		assert_int_equal(which, 1);
@@ -2310,7 +2387,7 @@ visit_extension(struct asn1 *ext, struct cert_seen *seen)
 
 /* RFC 5280 4.1, as it is written there */
 static inline void
-visit_certificate(struct asn1 *doc, struct cert_seen *seen)
+visit_certificate(struct asn1_doc *doc, struct cert_seen *seen)
 {
 	REQUIRE_ASN1_SEQ(*doc, cert, {
 		seen->tbs = ASN1_PTR(cert);
@@ -2404,14 +2481,15 @@ visit_certificate(struct asn1 *doc, struct cert_seen *seen)
 static int
 visit_cert(const u8 *der, size_t len, struct cert_seen *seen)
 {
-	unsigned int err, left = 0;
+	struct asn1_doc doc;
+	unsigned int left = 0;
 
-	err = VISIT_ASN1_DOC(doc, der, len, {
+	VISIT_ASN1_DOC(doc, der, len, {
 		visit_certificate(&doc, seen);
 		left = !ASN1_DONE(doc);
 	});
-	if (err)
-		return (int)err;
+	if (doc.err)
+		return (int)doc.err;
 	return left ? -1 : 0;
 }
 
@@ -2438,7 +2516,8 @@ test_certificate(void **state)
 {
 	struct cert_seen seen = { .version = -1, .pathlen = -1 };
 	const u8 *der = at_end(asn1_cert, sizeof(asn1_cert));
-	unsigned int err, ran = 0;
+	struct asn1_doc sig;
+	unsigned int ran = 0;
 
 	(void)state;
 	assert_int_equal(visit_cert(der, sizeof(asn1_cert), &seen), 0);
@@ -2487,7 +2566,7 @@ test_certificate(void **state)
 	assert_int_equal(seen.sig_len, 72);
 	assert_int_equal(seen.sig_unused, 0);
 	assert_ptr_equal(seen.sig + seen.sig_len, guard);
-	err = VISIT_ASN1_DOC(sig, seen.sig, seen.sig_len, {
+	VISIT_ASN1_DOC(sig, seen.sig, seen.sig_len, {
 		REQUIRE_ASN1_SEQ(sig, seq, {
 			REQUIRE_ASN1_BIGNUM(seq, num, size, {
 				ran += size >= 31;
@@ -2499,7 +2578,7 @@ test_certificate(void **state)
 		});
 		ASN1_END(sig);
 	});
-	assert_int_equal(err, 0);
+	assert_int_equal(sig.err, 0);
 	assert_int_equal(ran, 2);
 
 	/* bytes after it are not part of it */
@@ -2577,7 +2656,7 @@ walk_all(struct asn1 *c)
 		        (1u << 29);
 		unsigned int universal = !(tag & 0xc0);
 		/* the element whole, as a run of the same document */
-		struct asn1 one = { el, ASN1_PTR(*c), c->err };
+		struct asn1 one = { el, ASN1_PTR(*c), c->doc };
 
 		if (universal && !(tag & ASN1_CONSTRUCTED) !=
 		                 !((constructed >> (tag & 0x1f)) & 1)) {
@@ -2616,7 +2695,7 @@ walk_all(struct asn1 *c)
 				break;
 			}
 		}
-		if (c->err->code)
+		if (ASN1_ERROR(*c))
 			break;
 		el = ASN1_PTR(*c);
 	});
@@ -2631,7 +2710,7 @@ assert_agree(const u8 *der, size_t len)
 	int r = asn1_check(der, len, &at);
 
 	OPEN(doc, der, len);
-	walk_all(&doc);
+	walk_all(ASN1_CUR(doc));
 	/* the one thing the walk has no opinion on */
 	if (r == ASN1_E_DEPTH)
 		return (unsigned int)r;
@@ -3189,7 +3268,7 @@ test_trace(void **state)
 	log_capture_caps(LOG_CAP_LEVEL | LOG_CAP_FN);
 	LOAD(doc, 0x30, 0x02, 0x05, 0x00, 0x05, 0x00);
 	REQUIRE_ASN1_SEQ(doc, seq, { visit_null(&seq); });
-	visit_null(&doc);
+	visit_null(ASN1_CUR(doc));
 	assert_fine(doc);
 	assert_logged(TRACED(
 		"debug1: test_trace: asn1 SEQUENCE(2)\n"
@@ -3200,22 +3279,22 @@ test_trace(void **state)
 	log_capture_caps(0);
 	log_verbose = 0;
 	LOAD(doc, 0x05, 0x00);
-	visit_null(&doc);
+	visit_null(ASN1_CUR(doc));
 	assert_logged("");
 	log_verbose = 1;
 	LOAD(doc, 0x05, 0x00);
-	visit_null(&doc);
+	visit_null(ASN1_CUR(doc));
 	assert_logged(TRACED("asn1 NULL(0)\n"));
 	log_silent = 1;
 	LOAD(doc, 0x05, 0x00);
-	visit_null(&doc);
+	visit_null(ASN1_CUR(doc));
 	assert_fine(doc);
 	assert_logged("");
 
 	/* the document visitor is a scope, not an element: it says nothing */
 	log_capture(logged, sizeof(logged));
-	ran = VISIT_ASN1_DOC(der, guard, 0, { ASN1_END(der); });
-	assert_int_equal(ran, 0);
+	VISIT_ASN1_DOC(doc, guard, 0, { ASN1_END(doc); });
+	assert_fine(doc);
 	assert_logged("");
 	log_release();
 }

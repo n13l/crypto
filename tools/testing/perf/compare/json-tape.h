@@ -191,20 +191,58 @@ struct sjt_val sjt_x_arr_next(struct sjt_val item);
 
 #define JSON_VAL(val) struct sjt_val val
 
+/*
+ * The document, as <crypto/json.h> has it: the caller's, with what was wrong
+ * with the text in it. simdjson's reason is left in C++; err is whether.
+ */
+struct json_doc {
+	struct sjt_val root;	/* the value the text is, in the block */
+	const char *at;		/* NULL: not asked of simdjson */
+	unsigned int err;	/* 0 for a document */
+	struct sjt_doc mem;	/* what is released after the block */
+};
+
+static inline void
+sjt_doc_done(struct json_doc **doc)
+{
+	sjt_release(&(*doc)->mem);
+	(*doc)->root.at = NULL;
+}
+
+static inline struct sjt_val
+sjt_val_val(struct sjt_val val)
+{
+	return val;
+}
+
+static inline struct sjt_val
+sjt_doc_val(struct json_doc doc)
+{
+	return doc.root;
+}
+
+#define __JSON_VAL(val) \
+	_Generic((val), struct json_doc: sjt_doc_val, \
+	                struct sjt_val: sjt_val_val)(val)
+
 #define VISIT_JSON_DOC(doc, pdu, bytes, ...) ({ \
-	struct sjt_doc __json_doc __attribute__((cleanup(sjt_release))); \
-	SJT_PARSE(&__json_doc, (pdu), (bytes)); \
-	if (__json_doc.tape != NULL) { \
-		struct sjt_val doc __attribute__((unused)) = \
-			{ __json_doc.tape + 1, &__json_doc }; \
+	struct json_doc *__json_doc __attribute__((cleanup(sjt_doc_done))) = \
+		&(doc); \
+	SJT_PARSE(&__json_doc->mem, (pdu), (bytes)); \
+	__json_doc->root.at = __json_doc->mem.tape ? \
+		__json_doc->mem.tape + 1 : NULL; \
+	__json_doc->root.doc = &__json_doc->mem; \
+	__json_doc->at = NULL; \
+	__json_doc->err = __json_doc->mem.tape == NULL; \
+	if (!__json_doc->err) { \
 		__VA_ARGS__ \
 	} \
-	(unsigned)(__json_doc.tape == NULL); \
+	(void)0; \
 })
 
 #define VISIT_JSON(doc, key, obj, ...) ({ \
 	const char *__json_key = (key); \
-	struct sjt_val __json_obj = SJT(obj_get)(doc, __json_key, \
+	struct sjt_val __json_obj = SJT(obj_get)(__JSON_VAL(doc), __json_key, \
 	                                __builtin_strlen(__json_key)); \
 	if (__json_obj.at != NULL) { \
 		struct sjt_val obj __attribute__((unused)) = __json_obj; \
