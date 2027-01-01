@@ -17,11 +17,11 @@ script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 crypto_root="$(cd "${script_dir}/../../.." && pwd)"
 hpc_root="${crypto_root}/vendor/hpc"
 
-# Resolve the single pinned bats-core. When crypto is consumed by the un
-# srctree, vendor/bats-core is a symlink up into un's one pinned copy
-# (un/vendor/bats-core). When crypto is built standalone, fall back to the
-# copy shipped with the hpc submodule so we still avoid a second checkout.
-for bats_dir in "${crypto_root}/vendor/bats-core" "${hpc_root}/vendor/bats-core"; do
+# Resolve the single pinned bats-core, which is kbuild's: vendor/bats-core is a
+# symlink into vendor/kbuild. When crypto is consumed by the un srctree that
+# submodule is not checked out here, and un's own link (crypto is its
+# vendor/crypto) leads to the one copy there.
+for bats_dir in "${crypto_root}/vendor/bats-core" "${crypto_root}/../bats-core"; do
     if [[ -x "${bats_dir}/bin/bats" ]]; then
         export PATH="${bats_dir}/bin:${bats_dir}/libexec:${PATH}"
         break

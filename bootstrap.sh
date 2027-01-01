@@ -25,7 +25,8 @@
 #                           (CONFIG_CRYPTO_TRANSFORM_JSON, off by default); its
 #                           unit test compiles it in either way, so `make
 #                           check` covers it in every configuration
-#   vendor/bats-*           the bats integration-test framework, for `make check`
+#   vendor/bats-*           the bats integration-test framework, for `make check`:
+#                           symlinks to the copies kbuild pins, checked out there
 #
 # openssl and aws-lc are both required by the DEFAULT configuration — the digest
 # backends default to the OpenSSL-accelerated implementations and the
@@ -35,9 +36,10 @@
 # Note for the integrated build: when crypto is consumed as un's vendor/crypto,
 # un provides kbuild and hpc from the top (one pin for the code that gets linked)
 # and initializes openssl/aws-lc/rustls itself, so this script is NOT run there —
-# un's own bootstrap.sh covers it, and crypto's vendor/{kbuild,hpc} plus its own
-# bats copies are deliberately left uninitialized. It is for a standalone crypto
-# checkout. un's bootstrap.sh checks out yyjson with those three, in place: it
+# un's own bootstrap.sh covers it, and crypto's vendor/{kbuild,hpc} are
+# deliberately left uninitialized, which leaves the vendor/bats-* links with
+# nothing behind them: un's own are used. It is for a standalone crypto checkout.
+# un's bootstrap.sh checks out yyjson with those three, in place: it
 # is compiled by a path relative to this package, so it needs no symlink there.
 #
 set -e
@@ -52,8 +54,8 @@ git submodule update --init vendor/openssl vendor/aws-lc vendor/rustls
 echo "crypto: initializing yyjson (JSON transform and its unit test) ..."
 git submodule update --init vendor/yyjson
 
-echo "crypto: initializing bats test framework ..."
-git submodule update --init \
+echo "crypto: initializing bats test framework (kbuild) ..."
+git -C vendor/kbuild submodule update --init \
     vendor/bats-core vendor/bats-assert vendor/bats-file vendor/bats-support
 
 # Do NOT run `git submodule update --init --recursive`: that would also clone

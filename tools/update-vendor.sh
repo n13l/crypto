@@ -2,14 +2,14 @@
 #
 # update-vendor.sh - move the vendored libraries to their latest release.
 #
-#   tools/update-vendor.sh [--check] [--force] [--all] [library...]
+#   tools/update-vendor.sh [--check] [--force] [library...]
 #
 #   --check   say what would be done; no checkout is changed
 #   --force   also move a library whose pin has commits the release has not
-#   --all     the bats test framework too, and not the libraries alone
 #
 # Without names: aws-lc, openssl, rustls, yyjson. vendor/kbuild and vendor/hpc
-# have no releases and are not handled here.
+# have no releases and are not handled here, nor are vendor/bats-*: those are
+# symlinks into vendor/kbuild, which has the pins.
 #
 # The submodules are forks, and a fork has the tags it was given, so releases
 # are looked up in the upstream repository. A release is a tag with a plain
@@ -30,7 +30,6 @@ set -u
 cd "$(dirname "$0")/.." || exit 1
 
 LIBRARIES="aws-lc openssl rustls yyjson"
-BATS="bats-core bats-assert bats-file bats-support"
 
 # sets url and prefix, what a release tag has before its version
 upstream() {
@@ -39,14 +38,12 @@ upstream() {
 	openssl) url=https://github.com/openssl/openssl.git     prefix=openssl- ;;
 	rustls)  url=https://github.com/rustls/rustls.git       prefix=v/ ;;
 	yyjson)  url=https://github.com/ibireme/yyjson.git      prefix= ;;
-	bats-*)  url=https://github.com/bats-core/$1.git        prefix=v ;;
 	esac
 }
 
 usage() {
-	echo "usage: $0 [--check] [--force] [--all] [library...]"
+	echo "usage: $0 [--check] [--force] [library...]"
 	echo "libraries: $LIBRARIES"
-	echo "with --all, or by name: $BATS"
 }
 
 say() {
@@ -146,22 +143,20 @@ update() {
 	return 0
 }
 
-check= force= all= names=
+check= force= names=
 for arg in "$@"; do
 	case "$arg" in
 	--check) check=1 ;;
 	--force) force=1 ;;
-	--all)   all=1 ;;
 	-h|--help) usage; exit 0 ;;
 	*)
-		case " $LIBRARIES $BATS " in
+		case " $LIBRARIES " in
 		*" $arg "*) names="$names $arg" ;;
 		*) echo "$0: unknown: $arg" >&2; usage >&2; exit 2 ;;
 		esac ;;
 	esac
 done
 [ -n "$names" ] || names=$LIBRARIES
-[ -z "$all" ] || names="$LIBRARIES $BATS"
 
 failed=0
 moved=

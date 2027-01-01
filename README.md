@@ -387,6 +387,7 @@ build system — `scripts/`, `arch/` and `os/` are committed symlinks into it),
 `vendor/hpc` (the shared runtime, reached through the `hpc/` symlink), the
 OpenSSL and aws-lc sources the default backends build against, yyjson for the
 JSON transform and its unit test, rustls for the TLS benchmark, and the bats
-framework for `make check`.
+framework for `make check` (`vendor/bats-*` are symlinks to the copies kbuild
+pins).
 
 ![Demo](.github/assets/demo.gif)
