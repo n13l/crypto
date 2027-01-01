@@ -258,9 +258,10 @@ set with that transform, under "Crypto modules" → "Transforms"
 (`CONFIG_CRYPTO_TRANSFORM_JSON`, off by default).
 
 `tools/update-vendor.sh` moves aws-lc, OpenSSL, rustls and yyjson to their
-latest upstream release, and `--check` says what it would do. A pin that is
-ahead of the latest release is left alone unless `--force` is given. It changes
-the checkouts only: testing and committing the new pins is up to you.
+latest upstream release and kbuild and hpc to the head of their branch, and
+`--check` says what it would do. A pin with commits the new version has not is
+left alone unless `--force` is given. It changes the checkouts only: testing and
+committing the new pins is up to you.
 
 ## ASN.1
 
