@@ -345,23 +345,31 @@ same certificate.
 The parts of a certificate have names, so it is asked by name, in any order:
 
 ```c
+enum { E_EXPIRED = ASN1_E_CALLER, E_LIFETIME, E_USAGE, E_CA };
+
 struct x509_doc doc;
 
 VISIT_X509_DOC(doc, der, len, {
-        VISIT_X509_VALIDITY(doc, from, until, {
-                if (now < from || now > until)
-                        X509_FAIL(doc);
-        });
-        VISIT_X509_KEY_USAGE(doc, usage, {
-                if (!(usage & X509_KU_DIGITAL_SIGNATURE))
-                        X509_FAIL(doc);
-        });
+        X509_VALIDITY(doc, from, until, now >= from && now <= until, E_EXPIRED);
+        X509_ENSURE(doc, until - from <= 398 * 86400, E_LIFETIME);
+        X509_KEY_USAGE(doc, usage, usage & X509_KU_DIGITAL_SIGNATURE, E_USAGE);
+        X509_BASIC_CONSTRAINTS_OPTIONAL(doc, ca, pathlen, !ca, E_CA);
+        X509_KEY(doc, peer->key, peer->key_len);
         VISIT_X509_ALT_NAME_OPTIONAL(doc, type, val, size, { ... });
-        VISIT_X509_KEY(doc, key, size, { ... });
 });
 if (doc.err)
         return -EBADMSG;
 ```
+
+What a caller accepts is its policy, and goes last, as in `crypto/asn1.h`: a
+condition on what was just assigned, and the code that `doc.err` is when it is
+false. Without a code it is `ASN1_E_REFUSED`, and without a condition, as for
+the key, any value will do. With `_OPTIONAL` the condition is for an extension
+that is there. `X509_ENSURE` is a condition by itself.
+
+Every assignment has a `VISIT_` form, with a block, for what takes more than
+one condition. The alternative names have only that form, as there may be
+several, and `X509_FAIL(doc)` is how a block refuses.
 
 The block runs only on what is a certificate, checked whole, names and the list
 of extensions included. Where it ends, a critical extension it did not ask for
@@ -369,15 +377,7 @@ fails the document (`X509_E_CRITICAL`), which is what RFC 5280 wants of a reader
 that does not know one; `X509_SKIP_CRITICAL(doc)` leaves them to somebody else.
 An extension that is asked for and absent fails it too, unless the visitor is
 the `_OPTIONAL` one. An extension without a visitor of its own is read with
-`VISIT_X509_EXT` and the visitors of `crypto/asn1.h`. Without `VISIT_` they
-assign instead, as there: `X509_VALIDITY(doc, from, until)`.
-
-What a caller accepts is its policy, and it is written the same two ways:
-
-```c
-X509_VALIDITY(doc, from, until, now >= from && now <= until, E_EXPIRED);
-X509_ENSURE(doc, until - from <= 398 * 86400, E_LIFETIME);
-```
+`VISIT_X509_EXT` and the visitors of `crypto/asn1.h`.
 
 The header itself reads and does not decide: no signature is verified, no chain
 is followed, no host name is matched and no clock is read. PEM, CRLs and
