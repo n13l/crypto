@@ -117,17 +117,17 @@ x509_alg(const struct x509_doc *doc, const struct asn1 *alg, const u8 **oid,
  * there is no element at hand to name: doc.at is the certificate.
  */
 #define __X509_STORE(dst, val) \
-	((!__ASN1_IS_U64(dst) || (val) >= 0) && __ASN1_STORE(dst, val))
+	((!__VISIT_IS_U64(dst) || (val) >= 0) && __VISIT_STORE(dst, val))
 #define __X509_ASSIGN(d, miss, doc, decl, get, store, ...) ({ \
 	struct x509_doc *d = &(doc); \
 	decl; \
-	(get) ? ((store) ? __ASN1_HOLDS(x509_fail, d, d->cur.p, \
-	                                ##__VA_ARGS__) : \
+	(get) ? ((store) ? __VISIT_HOLDS(x509_fail, d, d->cur.p, \
+	                                 ##__VA_ARGS__) : \
 	                   x509_fail(d, d->cur.p, ASN1_E_RANGE)) : miss(d); \
 })
 #define __X509_ASSIGN_VERSION(d, doc, dst, ...) \
 	__X509_ASSIGN(d, __X509_OPT, doc, (void)0, !d->err, \
-	              __ASN1_STORE(dst, d->version), ##__VA_ARGS__)
+	              __VISIT_STORE(dst, d->version), ##__VA_ARGS__)
 #define __X509_ASSIGN_VALIDITY(d, doc, from_, until_, ...) \
 	__X509_ASSIGN(d, __X509_OPT, doc, (void)0, !d->err, \
 	              __X509_STORE(from_, d->from) && \
@@ -135,27 +135,27 @@ x509_alg(const struct x509_doc *doc, const struct asn1 *alg, const u8 **oid,
 #define __X509_ASSIGN_BUF(d, doc, member, ptr, size, ...) \
 	__X509_ASSIGN(d, __X509_OPT, doc, (void)0, !d->err, \
 	              ((ptr) = d->member.p, \
-	               __ASN1_STORE(size, asn1_left(&d->member))), \
+	               __VISIT_STORE(size, asn1_left(&d->member))), \
 	              ##__VA_ARGS__)
 #define __X509_ASSIGN_BASIC(d, miss, doc, ca, pathlen, ...) \
 	__X509_ASSIGN(d, miss, doc, \
 	              int __X509_GOT(d); s64 __X509_LEN(d), \
 	              x509_basic_constraints(d, &__X509_GOT(d), \
 	                                     &__X509_LEN(d)), \
-	              __ASN1_STORE(ca, __X509_GOT(d)) && \
+	              __VISIT_STORE(ca, __X509_GOT(d)) && \
 	              __X509_STORE(pathlen, __X509_LEN(d)), \
 	              ##__VA_ARGS__)
 #define __X509_ASSIGN_USAGE(d, miss, doc, usage, ...) \
 	__X509_ASSIGN(d, miss, doc, unsigned int __X509_GOT(d), \
 	              x509_key_usage(d, &__X509_GOT(d)), \
-	              __ASN1_STORE(usage, __X509_GOT(d)), \
+	              __VISIT_STORE(usage, __X509_GOT(d)), \
 	              ##__VA_ARGS__)
 #define __X509_ASSIGN_KEY_ID(d, miss, doc, which, ptr, size, ...) \
 	__X509_ASSIGN(d, miss, doc, \
 	              const u8 *__X509_GOT(d); size_t __X509_LEN(d), \
 	              which(d, &__X509_GOT(d), &__X509_LEN(d)), \
 	              ((ptr) = __X509_GOT(d), \
-	               __ASN1_STORE(size, __X509_LEN(d))), \
+	               __VISIT_STORE(size, __X509_LEN(d))), \
 	              ##__VA_ARGS__)
 
 #define __X509_ENSURE(d, doc, cond, code) ({ \

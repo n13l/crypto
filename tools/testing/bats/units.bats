@@ -104,6 +104,10 @@ run_unit() {
     run_unit test_lv
 }
 
+@test "units: tlv cmocka group (crypto/tlv.h, type-length-value formats)" {
+    run_unit test_tlv
+}
+
 @test "units: unaligned cmocka group (byte order helpers)" {
     run_unit test_unaligned
 }

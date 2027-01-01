@@ -32,9 +32,7 @@
 __BEGIN_DECLS
 
 /*
- * The interface is the one <crypto/asn1.h> and <crypto/json.h> have: a
- * document, and visitors that run a block of the caller's on the part they
- * were asked for. A certificate has both of what those two are about. It is
+ * A certificate has both of what those two are about. It is
  * DER, and what a block is handed is a struct asn1 wherever there is more DER
  * in it, to go on in with the visitors of <crypto/asn1.h>. And its parts have
  * names, so it is asked by name, as JSON is: in any order, as often as it

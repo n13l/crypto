@@ -385,6 +385,65 @@ requests are not read either. It is a transform module too
 (`CONFIG_CRYPTO_TRANSFORM_X509`, off by default, about 16 KB, no allocation, no
 libc).
 
+## TLV
+
+`crypto/tlv.h` is the same interface for type, length and value as other
+protocols write them. No two do it alike, so the visitor is told the format, a
+constant:
+
+```c
+struct tlv_doc doc;
+
+VISIT_TLV_DOC(doc, opts, len, {
+        VISIT_TLV_EACH(doc, TLV_TCP_OPTION, type, val, {
+                switch (type) {
+                case 2:
+                        TLV_BE16(val, peer->mss, peer->mss >= 536, E_MSS);
+                        break;
+                case 3:
+                        TLV_U8(val, peer->scale, peer->scale <= 14, E_SCALE);
+                        break;
+                }
+        });
+});
+if (doc.err)
+        return -EBADMSG;
+```
+
+| Format | Type, length | What is different |
+|---|---|---|
+| `TLV_TLS_EXTENSION`, `TLV_DHCP6_OPTION`, `TLV_EDNS_OPTION` | 16, 16 | |
+| `TLV_TLS_HANDSHAKE` | 8, 24 | |
+| `TLV_PROXY2` | 8, 16 | |
+| `TLV_QUIC_PARAM`, `TLV_HTTP3_FRAME` | varints | |
+| `TLV_TCP_OPTION`, `TLV_IP_OPTION` | 8, 8 | length counts the header; 1 has no length, 0 ends |
+| `TLV_IP6_OPTION` | 8, 8 | 0 has no length |
+| `TLV_DHCP_OPTION` | 8, 8 | 0 has no length, 255 ends |
+| `TLV_ND_OPTION` | 8, 8 | length counts the header, in units of 8 |
+| `TLV_RADIUS` | 8, 8 | length counts the header |
+| `TLV_STUN` | 16, 16 | padded to 4 |
+| `TLV_SCTP_CHUNK`, `TLV_SCTP_PARAM` | 8, 16 and 16, 16 | length counts the header; padded to 4; a chunk has flags |
+| `TLV_DIAMETER` | 32, 24 | length counts the header; padded to 4; flags |
+| `TLV_LLDP` | 7 bits, 9 bits | 0 ends |
+| `TLV_NETLINK` | 16, 16 | length first and counting the header; native; padded to 4 |
+| `TLV_BLUETOOTH` | 8, 8 | length first and counting the type; length 0 ends |
+| `TLV_BER`, `TLV_EMV` | BER | in EMV, bytes of 0 in between |
+
+Any other is put together from the same parts, `TLV_8_16 | TLV_LE | TLV_PAD(2)`:
+the widths `TLV_8_8` to `TLV_32_32`, and the flags in the header.
+
+`VISIT_TLV_EACH` walks the elements and passes over those the block leaves
+alone. `VISIT_TLV` and `TLV_BUF` are for a format whose order is given: the next
+element has to be of the type, or with `_OPTIONAL` may be another.
+`VISIT_TLV_VEC` and `TLV_VEC` are a length without a type, `TLV_L8` to
+`TLV_L32`, and `TLV_U8`, `TLV_BE16`, `TLV_LE32`, `TLV_VARINT`, `TLV_BYTES` and
+`TLV_REST` read what is inside a value or in front of the elements. Conditions,
+codes and `TLV_ENSURE` are as in `crypto/asn1.h`. Once a document has failed,
+nothing more of it is read.
+
+It is a header and nothing to link. It does not look for an element by its
+type, or for one that is there twice: a block keeps what it has seen.
+
 ## Testing What Is Logged
 
 Both headers can trace what their visitors take

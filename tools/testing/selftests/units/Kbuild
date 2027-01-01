@@ -14,6 +14,12 @@
 #              read past the end of a run is a signal and not a silent pass.
 #              It links nothing - the cursor is a header of static inlines.
 #
+#   test_tlv   the TLV visitors (crypto/tlv.h): packets OpenSSL, the kernel,
+#              Scapy and the RFCs wrote, each read the way a parser of its
+#              protocol would, and every format against a decoder written out a
+#              byte at a time, against a guard page like test_wire. Header
+#              only.
+#
 #   test_chachapoly
 #              the ChaCha20-Poly1305 AEAD, against RFC 8439 and against the
 #              lengths its backends branch on. It links the algorithm archive
@@ -55,12 +61,13 @@
 # Makefile.build makes the directories obj-y needs; those of a test are ours.
 _dummy := $(shell mkdir -p $(obj)/cipher $(obj)/transform)
 
-# wire and lv are header only, so they build in every configuration. What is
-# under CONFIG_MODULES=n below links the algorithm archive, which holds no
+# wire, lv and tlv are header only, so they build in every configuration. What
+# is under CONFIG_MODULES=n below links the algorithm archive, which holds no
 # algorithms when they are loadable modules.
-cmockatest-y := test_wire test_lv
+cmockatest-y := test_wire test_lv test_tlv
 test_wire-y := wire.o
 test_lv-y := lv.o
+test_tlv-y := tlv.o
 cmockatest-y += test_unaligned
 test_unaligned-y := unaligned.o
 cmockatest-y += test_log

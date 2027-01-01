@@ -27,6 +27,7 @@
 
 #include <hpc/compiler.h>
 #include <stddef.h>
+#include <crypto/internal/visit.h>
 #include <modules/transform/asn1.h>
 
 /* a visited element is logged through debug1() */
@@ -839,50 +840,11 @@ asn1_open(struct asn1_doc *doc, const void *pdu, size_t bytes)
 	__ASN1_VISIT_VAL(c, miss, cur, s64 when _unused, \
 	             asn1_get_time(c, &when), __VA_ARGS__)
 
-/*
- * The ones that assign. What an assignment is worth is what its target holds
- * after it, in the target's type, so comparing that with what was assigned is
- * the range check of every type, a bit-field's too, and names the target once.
- * It leaves the top bit of sixty-four to tell: a target that is unsigned and
- * that wide is read for with asn1_get_u64().
- */
+/* the ones that assign: <crypto/internal/visit.h> has how */
 #define __ASN1_FROM(c) c##_from
 #define __ASN1_VAL(c) c##_val
 #define __ASN1_LEN(c) c##_len
 #define __ASN1_CNT(c) c##_cnt
-#define __ASN1_STORE(dst, val) ((u64)((dst) = (val)) == (u64)(val))
-#define __ASN1_IS_U64(dst) \
-	(sizeof((dst) + 0) == sizeof(u64) && (__typeof__((dst) + 0))-1 > 0)
-
-/*
- * The condition a caller may add to an assignment, and the code to fail with:
- * nothing, or the one, or both. @fail is who fails, @on what and @at where.
- * A condition by itself that is a constant is a code whose condition was
- * forgotten, and would hold for every document: it does not compile.
- */
-#ifdef __cplusplus
-#define __ASN1_VARIES(cond) \
-	static_assert(!__builtin_constant_p(cond), \
-	              "a code needs a condition before it")
-#else
-/* gcc puts off __builtin_constant_p() until it optimizes, so this is told by
- * type: 0 times a constant is a null pointer, and of no type of its own */
-#define __ASN1_VARIES(cond) \
-	_Static_assert(sizeof(*(1 ? (void *)((long)!(cond) * 0l) : \
-	                            (int *)0)) != sizeof(int), \
-	               "a code needs a condition before it")
-#endif
-#define __ASN1_NTH(a, b, c, n, ...) n
-#define __ASN1_HOLDS(fail, on, at, ...) \
-	STR_CONCAT(__ASN1_HOLDS_, __ASN1_NTH(0, ##__VA_ARGS__, 2, 1, 0, 0)) \
-		(fail, on, at, ##__VA_ARGS__)
-#define __ASN1_HOLDS_0(fail, on, at) 1
-#define __ASN1_HOLDS_1(fail, on, at, cond) ({ \
-	__ASN1_VARIES(cond); \
-	(cond) ? 1 : fail(on, at, ASN1_E_REFUSED); \
-})
-#define __ASN1_HOLDS_2(fail, on, at, cond, code) \
-	((cond) ? 1 : fail(on, at, (code)))
 
 #define __ASN1_ASSIGN(c, miss, cur, decl, get, store, ...) ({ \
 	struct asn1 *c = ASN1_CUR(cur); \
@@ -891,32 +853,32 @@ asn1_open(struct asn1_doc *doc, const void *pdu, size_t bytes)
 	decl; \
 	(get) ? ({ \
 		__ASN1_TRACE(c); \
-		(store) ? __ASN1_HOLDS(asn1_fail_why, c, __ASN1_FROM(c), \
-		                       ##__VA_ARGS__) : \
+		(store) ? __VISIT_HOLDS(asn1_fail_why, c, __ASN1_FROM(c), \
+		                        ##__VA_ARGS__) : \
 		          asn1_fail(c, __ASN1_FROM(c), ASN1_E_RANGE); \
 	}) : miss(c); \
 })
 #define __ASN1_ASSIGN_NUM(c, miss, cur, tag, dst, ...) \
 	__ASN1_ASSIGN(c, miss, cur, s64 __ASN1_VAL(c), \
-	              __ASN1_IS_U64(dst) ? \
+	              __VISIT_IS_U64(dst) ? \
 	              asn1_get_u64(c, (tag), (u64 *)&__ASN1_VAL(c)) : \
 	              asn1_get_num(c, (tag), &__ASN1_VAL(c)), \
-	              __ASN1_STORE(dst, __ASN1_VAL(c)), ##__VA_ARGS__)
+	              __VISIT_STORE(dst, __ASN1_VAL(c)), ##__VA_ARGS__)
 #define __ASN1_ASSIGN_BOOL(c, miss, cur, dst, ...) \
 	__ASN1_ASSIGN(c, miss, cur, int __ASN1_VAL(c), \
 	              asn1_get_bool(c, &__ASN1_VAL(c)), \
-	              __ASN1_STORE(dst, __ASN1_VAL(c)), ##__VA_ARGS__)
+	              __VISIT_STORE(dst, __ASN1_VAL(c)), ##__VA_ARGS__)
 #define __ASN1_ASSIGN_TIME(c, miss, cur, dst, ...) \
 	__ASN1_ASSIGN(c, miss, cur, s64 __ASN1_VAL(c), \
 	              asn1_get_time(c, &__ASN1_VAL(c)) && \
-	              (!__ASN1_IS_U64(dst) || __ASN1_VAL(c) >= 0 || \
+	              (!__VISIT_IS_U64(dst) || __ASN1_VAL(c) >= 0 || \
 	               asn1_fail(c, __ASN1_FROM(c), ASN1_E_RANGE)), \
-	              __ASN1_STORE(dst, __ASN1_VAL(c)), ##__VA_ARGS__)
+	              __VISIT_STORE(dst, __ASN1_VAL(c)), ##__VA_ARGS__)
 #define __ASN1_ASSIGN_RUN(c, miss, cur, type, get, ptr, size, ...) \
 	__ASN1_ASSIGN(c, miss, cur, \
 	              type *__ASN1_VAL(c); size_t __ASN1_LEN(c), get, \
 	              ((ptr) = __ASN1_VAL(c), \
-	               __ASN1_STORE(size, __ASN1_LEN(c))), ##__VA_ARGS__)
+	               __VISIT_STORE(size, __ASN1_LEN(c))), ##__VA_ARGS__)
 #define __ASN1_ASSIGN_BUF(c, miss, cur, tag, ptr, size, ...) \
 	__ASN1_ASSIGN_RUN(c, miss, cur, const u8, \
 	                  asn1_get_buf(c, (tag), &__ASN1_VAL(c), \
@@ -941,8 +903,8 @@ asn1_open(struct asn1_doc *doc, const void *pdu, size_t bytes)
 	              asn1_get_bits(c, &__ASN1_VAL(c), &__ASN1_LEN(c), \
 	                            &__ASN1_CNT(c)), \
 	              ((ptr) = __ASN1_VAL(c), \
-	               __ASN1_STORE(size, __ASN1_LEN(c)) && \
-	               __ASN1_STORE(unused, __ASN1_CNT(c))), ##__VA_ARGS__)
+	               __VISIT_STORE(size, __ASN1_LEN(c)) && \
+	               __VISIT_STORE(unused, __ASN1_CNT(c))), ##__VA_ARGS__)
 
 /* an element ends in the step of the loop, where continue ends it too */
 #define __VISIT_ASN1_ARRAY(c, cur, tag, obj, ...) ({ \
