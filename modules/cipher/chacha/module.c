@@ -2,7 +2,7 @@
 #include <string.h>
 #include <crypto/cipher.h>
 #include <crypto/cipher/chachapoly.h>
-#include <crypto/cipher/wipe.h>
+#include <crypto/internal/cipher/wipe.h>
 
 /* the canonical glue is compiled against each backend, which says what it is */
 #ifndef CIPHER_MODULE_PRIORITY

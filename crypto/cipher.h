@@ -113,8 +113,6 @@ enum {
 	C_LAST
 };
 
-/* ---- dispatch ---------------------------------------------------------- */
-
 /* a cipher that was keyed, of any registered algorithm */
 struct cipher {
 	u8 data[CIPHER_CTXT_SIZE_MAX] _align_max;
@@ -190,67 +188,11 @@ struct cipher_algorithm *crypto_cipher_get(unsigned int id);
 void crypto_cipher_put(struct cipher_algorithm *alg);
 void crypto_cipher_enum(fn_cipher_enum fn);
 
-/* ---- built in ---------------------------------------------------------- */
-
 /*
- * ---- built in -------------------------------------------------------------
- *
- * The ciphers the build has, called where they are named: each header below
- * is the cipher's own (<crypto/cipher/aes/gcm.h> and so on) and defines
- * HAVE_CIPHER_<NAME>_BUILT_IN. A cipher is built in where it was chosen in a
- * build that loads nothing, and where one of its backends is =y in a build
- * that does; a backend that is =m is CONFIG_..._MODULE, is not counted here,
- * and is reached through what it registers.
- *
- * The source of a cipher module defines __CRYPTO_CIPHER_MODULE__ and gets the
- * header down to here: it includes the header of the one cipher it is made
- * of.
+ * The ciphers the build has, called where they are named. Each is declared in
+ * a header of its own, <crypto/cipher/aes/gcm.h> and so on, which is included
+ * here with HAVE_CIPHER_<NAME>_BUILT_IN defined where the build has it.
  */
-#ifndef __CRYPTO_CIPHER_MODULE__
-#define __CRYPTO_CIPHER_BUILT_IN_READY__
-#if defined(CONFIG_CRYPTO_CIPHER_AES_DYN_GENERIC) + \
-    defined(CONFIG_CRYPTO_CIPHER_AES_DYN_AWS_X86_64) + \
-    defined(CONFIG_CRYPTO_CIPHER_AES_DYN_AWS_ARMV8) > 1
-#error "AES: one backend is built in (=y); the others are modules (=m)"
-#endif
-#if defined(CONFIG_CRYPTO_CIPHER_CHACHA20_DYN_GENERIC) + \
-    defined(CONFIG_CRYPTO_CIPHER_CHACHA20_DYN_AWS_X86_64) + \
-    defined(CONFIG_CRYPTO_CIPHER_CHACHA20_DYN_AWS_ARMV8) + \
-    defined(CONFIG_CRYPTO_CIPHER_CHACHA20_DYN_AWS_FUSED_ARMV8) > 1
-#error "ChaCha20: one backend is built in (=y); the others are modules (=m)"
-#endif
-
-#if defined(CONFIG_CRYPTO_CIPHER_AES) || \
-    defined(CONFIG_CRYPTO_CIPHER_AES_DYN_GENERIC) || \
-    defined(CONFIG_CRYPTO_CIPHER_AES_DYN_AWS_X86_64) || \
-    defined(CONFIG_CRYPTO_CIPHER_AES_DYN_AWS_ARMV8)
-#include <modules/cipher/aes/built-in.h>
-#endif
-#if defined(CONFIG_CRYPTO_CIPHER_CHACHA20) || \
-    defined(CONFIG_CRYPTO_CIPHER_CHACHA20_DYN_GENERIC) || \
-    defined(CONFIG_CRYPTO_CIPHER_CHACHA20_DYN_AWS_X86_64) || \
-    defined(CONFIG_CRYPTO_CIPHER_CHACHA20_DYN_AWS_ARMV8) || \
-    defined(CONFIG_CRYPTO_CIPHER_CHACHA20_DYN_AWS_FUSED_ARMV8)
-#include <modules/cipher/chacha/built-in.h>
-#endif
-#if defined(CONFIG_CRYPTO_CIPHER_DES3) || defined(CONFIG_CRYPTO_CIPHER_DES3_DYN)
-#include <modules/cipher/des3/built-in.h>
-#endif
-#if defined(CONFIG_CRYPTO_CIPHER_RC4) || defined(CONFIG_CRYPTO_CIPHER_RC4_DYN)
-#include <modules/cipher/rc4/built-in.h>
-#endif
-#if defined(CONFIG_CRYPTO_CIPHER_SM4) || defined(CONFIG_CRYPTO_CIPHER_SM4_DYN)
-#include <modules/cipher/sm4/built-in.h>
-#endif
-#if defined(CONFIG_CRYPTO_CIPHER_ARIA) || defined(CONFIG_CRYPTO_CIPHER_ARIA_DYN)
-#include <modules/cipher/aria/built-in.h>
-#endif
-#if defined(CONFIG_CRYPTO_CIPHER_CAMELLIA) || \
-    defined(CONFIG_CRYPTO_CIPHER_CAMELLIA_DYN)
-#include <modules/cipher/camellia/built-in.h>
-#endif
-
-#undef __CRYPTO_CIPHER_BUILT_IN_READY__
-#endif
+#include <crypto/internal/cipher.h>
 
 #endif

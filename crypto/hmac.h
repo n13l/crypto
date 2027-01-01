@@ -41,8 +41,6 @@ enum algorithm_hmac {
 	HMAC_LAST
 };
 
-/* ---- dispatch ---------------------------------------------------------- */
-
 /* a MAC in progress, of any registered algorithm */
 struct hmac_context {
 	u8 data[HMAC_CTXT_SIZE_MAX] _align_max;
@@ -81,37 +79,11 @@ struct hmac_algorithm *crypto_hmac_get(unsigned int id);
 void crypto_hmac_put(struct hmac_algorithm *alg);
 void crypto_hmac_enum(fn_hmac_enum fn);
 
-/* ---- built in ---------------------------------------------------------- */
-
 /*
  * The compositions the build has, each the functions and the context type of
- * its family. One is built in when it is selected and so is its digest: the
- * bodies call the digest by name. The source of an HMAC module defines
- * __CRYPTO_HMAC_MODULE__ and gets the header down to here.
+ * its family, with HAVE_HMAC_<FAMILY>_BUILT_IN defined. One is built in when
+ * it is selected and so is its digest: the bodies call the digest by name.
  */
-#ifndef __CRYPTO_HMAC_MODULE__
-#define __CRYPTO_HMAC_BUILT_IN_READY__
-#if (defined(CONFIG_CRYPTO_HMAC_SHA1) || defined(CONFIG_CRYPTO_HMAC_SHA1_DYN)) \
-    && defined(HAVE_DIGEST_SHA1_BUILT_IN)
-#include <modules/hmac/sha1/built-in.h>
-#endif
-#if (defined(CONFIG_CRYPTO_HMAC_SHA2) || defined(CONFIG_CRYPTO_HMAC_SHA2_DYN)) \
-    && defined(HAVE_DIGEST_SHA2_BUILT_IN)
-#include <modules/hmac/sha2/built-in.h>
-#endif
-#if (defined(CONFIG_CRYPTO_HMAC_SHA3) || defined(CONFIG_CRYPTO_HMAC_SHA3_DYN)) \
-    && defined(HAVE_DIGEST_SHA3_BUILT_IN)
-#include <modules/hmac/sha3/built-in.h>
-#endif
-#if (defined(CONFIG_CRYPTO_HMAC_MD5) || defined(CONFIG_CRYPTO_HMAC_MD5_DYN)) \
-    && defined(HAVE_DIGEST_MD5_BUILT_IN)
-#include <modules/hmac/md5/built-in.h>
-#endif
-#if (defined(CONFIG_CRYPTO_HMAC_SM3) || defined(CONFIG_CRYPTO_HMAC_SM3_DYN)) \
-    && defined(HAVE_DIGEST_SM3_BUILT_IN)
-#include <modules/hmac/sm3/built-in.h>
-#endif
-#undef __CRYPTO_HMAC_BUILT_IN_READY__
-#endif
+#include <crypto/internal/hmac.h>
 
 #endif

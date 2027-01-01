@@ -6,7 +6,8 @@ Public domain.
 
 #include <hpc/compiler.h>
 #include <crypto/cipher/chacha.h>
-#include <crypto/cipher/wipe.h>
+#include <crypto/internal/cipher/chacha.h>
+#include <crypto/internal/cipher/wipe.h>
 
 #define U8C(v) (v##U)
 #define U32C(v) (v##U)

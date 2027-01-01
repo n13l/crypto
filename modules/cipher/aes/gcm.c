@@ -24,8 +24,8 @@
 #include <hpc/compiler.h>
 #include <stddef.h>
 #include <string.h>
-#include <crypto/cipher/aes/gcm.h>
-#include <crypto/cipher/wipe.h>
+#include <crypto/internal/cipher/gcm.h>
+#include <crypto/internal/cipher/wipe.h>
 
 /******************************************************************************
  *                      ==== IMPLEMENTATION WARNING ====

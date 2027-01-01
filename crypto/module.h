@@ -64,6 +64,7 @@
  * struct digest itself.
  */
 #include <hpc/compiler.h>
+#include <crypto/internal/module.h>
 
 __BEGIN_DECLS
 
@@ -190,39 +191,6 @@ unsigned int crypto_module_algorithms(const struct crypto_module *mod);
 #define CRYPTO_MODULE_SETUP     200
 #define CRYPTO_MODULE_INIT      210
 #define CRYPTO_MODULE_INIT_LATE 220
-
-#ifdef MODULE
-#define __CRYPTO_MODULE_EXIT(_order, _name, ...) \
-static void __attribute__((destructor(_order))) \
-_name##_module_exit(void) \
-{ \
-	__VA_ARGS__; \
-}
-#else
-#define __CRYPTO_MODULE_EXIT(_order, _name, ...) \
-static inline void _unused \
-_name##_module_exit(void) \
-{ \
-	__VA_ARGS__; \
-}
-#endif
-
-#define __CRYPTO_MODULE_EACH(_order, _usable, _family, _name, _count, _at) \
-static void __attribute__((constructor(_order))) \
-_name##_module_init(void) \
-{ \
-	unsigned int i; \
-\
-	if (!(_usable)) \
-		return; \
-	for (i = 0; i < (_count); i++) \
-		crypto_##_family##_register(_at); \
-} \
-__CRYPTO_MODULE_EXIT(_order, _name, \
-	unsigned int i = (_count); \
-\
-	while (i--) \
-		crypto_##_family##_unregister(_at))
 
 #define CRYPTO_MODULE_EACH(_family, _name, _count, _at) \
 	__CRYPTO_MODULE_EACH(CRYPTO_MODULE_INIT, 1, _family, _name, _count, _at)

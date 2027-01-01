@@ -19,7 +19,7 @@
 
 #include <string.h>
 #include <crypto/cipher.h>
-#include <crypto/cipher/wipe.h>
+#include <crypto/internal/cipher/wipe.h>
 
 /*
  * |_keyok| says whether a key length belongs to this entry, |_sched| rebuilds

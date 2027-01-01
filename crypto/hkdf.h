@@ -30,8 +30,6 @@ enum algorithm_hkdf {
 	HKDF_LAST
 };
 
-/* ---- dispatch ---------------------------------------------------------- */
-
 typedef void (*hkdf_extract_fn)(u8 *, unsigned int, const u8 *, unsigned int,
 				const u8 *, unsigned int);
 /*
@@ -66,32 +64,10 @@ struct hkdf_algorithm *crypto_hkdf_get(unsigned int id);
 void crypto_hkdf_put(struct hkdf_algorithm *alg);
 void crypto_hkdf_enum(fn_hkdf_enum fn);
 
-/* ---- built in ---------------------------------------------------------- */
-
 /*
- * The compositions the build has: one is built in when it is selected and so
- * is its digest. The source of an HKDF module defines __CRYPTO_HKDF_MODULE__
- * and gets the header down to here.
+ * The compositions the build has, each with HAVE_HKDF_<FAMILY>_BUILT_IN
+ * defined: one is built in when it is selected and so is its digest.
  */
-#ifndef __CRYPTO_HKDF_MODULE__
-#define __CRYPTO_HKDF_BUILT_IN_READY__
-#if (defined(CONFIG_CRYPTO_HKDF_SHA1) || defined(CONFIG_CRYPTO_HKDF_SHA1_DYN)) \
-    && defined(HAVE_DIGEST_SHA1_BUILT_IN)
-#include <modules/hkdf/sha1/built-in.h>
-#endif
-#if (defined(CONFIG_CRYPTO_HKDF_SHA2) || defined(CONFIG_CRYPTO_HKDF_SHA2_DYN)) \
-    && defined(HAVE_DIGEST_SHA2_BUILT_IN)
-#include <modules/hkdf/sha2/built-in.h>
-#endif
-#if (defined(CONFIG_CRYPTO_HKDF_SHA3) || defined(CONFIG_CRYPTO_HKDF_SHA3_DYN)) \
-    && defined(HAVE_DIGEST_SHA3_BUILT_IN)
-#include <modules/hkdf/sha3/built-in.h>
-#endif
-#if (defined(CONFIG_CRYPTO_HKDF_SM3) || defined(CONFIG_CRYPTO_HKDF_SM3_DYN)) \
-    && defined(HAVE_DIGEST_SM3_BUILT_IN)
-#include <modules/hkdf/sm3/built-in.h>
-#endif
-#undef __CRYPTO_HKDF_BUILT_IN_READY__
-#endif
+#include <crypto/internal/hkdf.h>
 
 #endif

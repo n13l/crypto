@@ -9,6 +9,7 @@ either way and stays here.
 */
 
 #include <crypto/cipher/poly1305.h>
+#include <crypto/internal/cipher/chacha.h>
 
 #if POLY1305_DONNA_64
 #include "poly1305-donna-64.h"

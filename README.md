@@ -219,6 +219,8 @@ complexities.
 
 ```
 crypto/          core headers and inline hot-path API
+  internal/      what those headers are made of: backend selection, inline bodies;
+                 not to be included by a program
 modules/         algorithm implementations (static or dynamic)
   cipher/        AES, ChaCha20-Poly1305, SM4, ARIA, Camellia, 3DES, RC4
   digest/        SHA-1, SHA-2, SHA-3, MD5, SM3 implementations

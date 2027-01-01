@@ -17,7 +17,7 @@
 #include <string.h>
 #include <crypto/cipher/aes.h>
 #include <crypto/cipher/aes/gcm.h>
-#include <crypto/cipher/wipe.h>
+#include <crypto/internal/cipher/wipe.h>
 #include "internal.h"
 
 #define AES_GCM_TAG_LEN 16

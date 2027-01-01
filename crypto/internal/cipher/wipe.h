@@ -1,5 +1,5 @@
-#ifndef __CRYPTO_CIPHER_WIPE_H__
-#define __CRYPTO_CIPHER_WIPE_H__
+#ifndef __CRYPTO_INTERNAL_CIPHER_WIPE_H__
+#define __CRYPTO_INTERNAL_CIPHER_WIPE_H__
 
 #include <crypto/cleanse.h>
 

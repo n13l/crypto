@@ -20,7 +20,7 @@
 #include <string.h>
 #include <crypto/cipher/chacha.h>
 #include <crypto/cipher/poly1305.h>
-#include <crypto/cipher/wipe.h>
+#include <crypto/internal/cipher/wipe.h>
 
 #define CHACHAPOLY_FUSED_NONCE_LEN 12
 

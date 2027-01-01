@@ -50,7 +50,7 @@
 #include <hpc/mem/unaligned.h>
 #include <string.h>
 
-#include <crypto/cipher/wipe.h>
+#include <crypto/internal/cipher/wipe.h>
 #ifndef GCM_BACKEND_H	/* a unit test may have supplied it already */
 #include <gcm-backend.h>
 #endif

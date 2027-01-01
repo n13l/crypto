@@ -27,7 +27,7 @@
 #include <stdint.h>
 
 #include <crypto/cipher/chachapoly.h>
-#include <crypto/cipher/wipe.h>
+#include <crypto/internal/cipher/wipe.h>
 
 /*
  * A fused backend runs the keystream and the authenticator over one pass of

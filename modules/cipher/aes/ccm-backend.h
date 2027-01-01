@@ -6,7 +6,7 @@
 #define CCM_BACKEND_H
 
 #include <hpc/compiler.h>
-#include <crypto/cipher/aes/gcm.h>
+#include <crypto/internal/cipher/gcm.h>
 
 struct ccm_key {
 	aes_context ctx;

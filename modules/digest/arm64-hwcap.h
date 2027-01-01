@@ -15,7 +15,7 @@
 #include <sys/auxv.h>
 #define ARM64_HAS_HWCAP(bit) ((getauxval(AT_HWCAP) & (bit)) != 0)
 #elif defined(__linux__)
-#include <crypto/arm64-idregs.h>
+#include <crypto/internal/arm64-idregs.h>
 #define ARM64_HAS_HWCAP(bit) ((crypto_arm64_idreg_hwcap() & (bit)) != 0)
 #else
 #define ARM64_HAS_HWCAP(bit) 0

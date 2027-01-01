@@ -17,7 +17,7 @@
 #include <hpc/compiler.h>
 #include <string.h>
 #include <crypto/cipher/aes/ccm.h>
-#include <crypto/cipher/wipe.h>
+#include <crypto/internal/cipher/wipe.h>
 #ifndef CCM_BACKEND_H	/* a unit test may have supplied it already */
 #include <ccm-backend.h>
 #endif

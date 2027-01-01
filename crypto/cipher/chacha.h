@@ -20,11 +20,6 @@ Public domain.
 #define CHACHA_STATELEN		(CHACHA_NONCELEN+CHACHA_CTRLEN)
 #define CHACHA_BLOCKLEN		64
 
-/* use memcpy() to copy blocks of memory (typically faster) */
-#define USE_MEMCPY          1
-/* use unaligned little-endian load/store (can be faster) */
-#define USE_UNALIGNED       0
-
 /*
  * Accelerated backends reinterpret this storage as their own running state
  * (key words + 32-bit counter + a 96-bit nonce + a leftover keystream block).

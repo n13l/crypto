@@ -1,9 +1,9 @@
 /*
  * What a group backend is beside its registry entry.
  *
- * Built in, its group is also called where it is named (<crypto/ecc.h>,
- * "built in"): GROUP_BUILT_IN() defines the two functions of that name over
- * the backend's own, which are in the same file and so are called directly.
+ * Built in, its group is also called where it is named (<crypto/ecc.h>):
+ * GROUP_BUILT_IN() defines the two functions of that name over the backend's
+ * own, which are in the same file and so are called directly.
  * In a loadable module there is nothing to name - it is reached through the
  * entry it registers - and the macro is empty.
  */
