@@ -1,5 +1,9 @@
 ifdef CONFIG_CC_OPTIMIZE_FOR_SIZE
 obj-$(CONFIG_CRYPTO_PRF_TLS1) += tls1.o
+# built in as the loadable one (=y): the same code, out of line
+ifeq ($(CONFIG_CRYPTO_PRF_TLS1_DYN),y)
+obj-y += tls1.o
+endif
 endif
 obj-$(CONFIG_CRYPTO_PRF_TLS1_DYN) += prf-tls1.o
 prf-tls1-objs := module.o

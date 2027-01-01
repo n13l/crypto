@@ -4,6 +4,11 @@
 #include <crypto/cipher/rc4.h>
 #include <crypto/cipher/wipe.h>
 
+/* the canonical glue is compiled against each backend, which says what it is */
+#ifndef CIPHER_MODULE_PRIORITY
+#define CIPHER_MODULE_PRIORITY CRYPTO_PRIORITY_GENERIC
+#endif
+
 /*
  * RC4-128. The registered algorithm keeps the keystream state of one
  * direction, so init() is the only place a key may be set: RC4 has no IV to
@@ -79,6 +84,7 @@ static struct cipher_algorithm rc4_128_algorithm = {
 	.mode = M_NA,
 	.type = C_TYPE_STREAM,
 	.dialect = C_DIALECT_NONE,
+	.priority = CIPHER_MODULE_PRIORITY,
 	.ctx_size = sizeof(struct cipher_rc4),
 	.key_size = 16,
 	.block_size = 1,
@@ -92,7 +98,4 @@ static struct cipher_algorithm rc4_128_algorithm = {
 	.encrypt_inplace = rc4_algorithm_crypt_inplace,
 };
 
-static void __init__ cipher_rc4_init(void)
-{
-	crypto_cipher_register(&rc4_128_algorithm);
-}
+CRYPTO_MODULE(cipher, cipher_rc4, &rc4_128_algorithm);

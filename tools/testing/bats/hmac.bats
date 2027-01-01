@@ -20,9 +20,20 @@ setup_file() {
     export HMAC_BIN="${HMAC_BIN:-}"
 }
 
+# The configuration of the build a binary is from: the nearest .config above
+# it, which is the object tree's whichever tree was built ("make O=...").
+build_config() {
+    local dir
+    dir="$(dirname "${1:-/}")"
+    while [ "${dir}" != "/" ] && [ ! -f "${dir}/.config" ]; do
+        dir="$(dirname "${dir}")"
+    done
+    echo "${dir}/.config"
+}
+
 @test "hmac: standalone vectors (RFC 2202 / RFC 4231)" {
     # loadable algorithms are not linked into the tool, so it has nothing to run
-    ! grep -qs '^CONFIG_MODULES=y' "${CRYPTO_ROOT}/obj/.config" || skip "CONFIG_MODULES=y"
+    ! grep -qs '^CONFIG_MODULES=y' "$(build_config "${HMAC_BIN}")" || skip "CONFIG_MODULES=y"
     [ -n "${HMAC_BIN}" ] || skip "hmac binary not built (run: make test)"
     run "${HMAC_BIN}"
     [ "${status}" -eq 0 ]

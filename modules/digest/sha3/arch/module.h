@@ -9,6 +9,11 @@
 #ifndef __MODULES_DIGEST_SHA3_MODULE_H__
 #define __MODULES_DIGEST_SHA3_MODULE_H__
 
+/* assembly that picks as it runs, unless the backend says otherwise */
+#ifndef DIGEST_MODULE_PRIORITY
+#define DIGEST_MODULE_PRIORITY CRYPTO_PRIORITY_ASM
+#endif
+
 static void
 sha3_224_module_init(struct digest *d)
 {
@@ -56,6 +61,7 @@ static struct digest_algorithm sha3_224_algorithm = {
 	.name = "sha3-224",
 	.desc = "sha3-224 (" DIGEST_MODULE_DESC ")",
 	.id = ALGORITHM_SHA3_224,
+	.priority = DIGEST_MODULE_PRIORITY,
 	.init = sha3_224_module_init,
 	.update = sha3_224_module_update,
 	.digest = sha3_224_module_digest,
@@ -110,6 +116,7 @@ static struct digest_algorithm sha3_256_algorithm = {
 	.name = "sha3-256",
 	.desc = "sha3-256 (" DIGEST_MODULE_DESC ")",
 	.id = ALGORITHM_SHA3_256,
+	.priority = DIGEST_MODULE_PRIORITY,
 	.init = sha3_256_module_init,
 	.update = sha3_256_module_update,
 	.digest = sha3_256_module_digest,
@@ -164,6 +171,7 @@ static struct digest_algorithm sha3_384_algorithm = {
 	.name = "sha3-384",
 	.desc = "sha3-384 (" DIGEST_MODULE_DESC ")",
 	.id = ALGORITHM_SHA3_384,
+	.priority = DIGEST_MODULE_PRIORITY,
 	.init = sha3_384_module_init,
 	.update = sha3_384_module_update,
 	.digest = sha3_384_module_digest,
@@ -218,6 +226,7 @@ static struct digest_algorithm sha3_512_algorithm = {
 	.name = "sha3-512",
 	.desc = "sha3-512 (" DIGEST_MODULE_DESC ")",
 	.id = ALGORITHM_SHA3_512,
+	.priority = DIGEST_MODULE_PRIORITY,
 	.init = sha3_512_module_init,
 	.update = sha3_512_module_update,
 	.digest = sha3_512_module_digest,
@@ -225,12 +234,15 @@ static struct digest_algorithm sha3_512_algorithm = {
 	.hash = sha3_512_module_hash,
 };
 
-static void __init__ digest_sha3_module_init(void)
-{
-	crypto_digest_register(&sha3_224_algorithm);
-	crypto_digest_register(&sha3_256_algorithm);
-	crypto_digest_register(&sha3_384_algorithm);
-	crypto_digest_register(&sha3_512_algorithm);
-}
+/* a backend for one kind of CPU says which: <crypto/module.h> */
+#ifndef DIGEST_MODULE_USABLE
+#define DIGEST_MODULE_USABLE() 1
+#endif
+
+CRYPTO_MODULE_IF(DIGEST_MODULE_USABLE(), digest, digest_sha3,
+              &sha3_224_algorithm,
+              &sha3_256_algorithm,
+              &sha3_384_algorithm,
+              &sha3_512_algorithm);
 
 #endif

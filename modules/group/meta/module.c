@@ -17,7 +17,6 @@
  * (../sm2) is not configured in, which <crypto/ecc.h> settles at compile time.
  */
 
-#define __CRYPTO_GROUP_MODULE__
 #include <crypto/ecc.h>
 
 #define G(gid, cat, pr, pb, s, v12, v13, nm, ds) \
@@ -65,10 +64,6 @@ static struct group_algorithm meta_groups[] = {
 	  "secp256r1kyber768draft00", "NIST P-256 + Kyber-768 (draft00) hybrid (identification)"),
 };
 
-static void __init__ group_meta_init(void)
-{
-	unsigned int i;
-
-	for (i = 0; i < array_size(meta_groups); i++)
-		crypto_group_register(&meta_groups[i]);
-}
+/* CRYPTO_PRIORITY_NONE, all of them: they name their group and no more */
+CRYPTO_MODULE_EACH(group, group_meta, array_size(meta_groups),
+                   &meta_groups[i]);

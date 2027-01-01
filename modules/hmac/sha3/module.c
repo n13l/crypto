@@ -1,3 +1,4 @@
+#define __CRYPTO_DIGEST_MODULE__
 #define __CRYPTO_HMAC_MODULE__
 #include <crypto/hmac.h>
 #include "../module.h"
@@ -40,6 +41,7 @@ static struct hmac_algorithm hmac_sha3_224_algorithm = {
 	.name = "hmac-sha3-224",
 	.desc = "HMAC-SHA3-224",
 	.id = HMAC_SHA3_224,
+	.priority = CRYPTO_PRIORITY_GENERIC,
 	.init = hmac_sha3_224_algorithm_init,
 	.reinit = hmac_sha3_224_algorithm_reinit,
 	.update = hmac_sha3_224_algorithm_update,
@@ -56,6 +58,7 @@ static struct hmac_algorithm hmac_sha3_256_algorithm = {
 	.name = "hmac-sha3-256",
 	.desc = "HMAC-SHA3-256",
 	.id = HMAC_SHA3_256,
+	.priority = CRYPTO_PRIORITY_GENERIC,
 	.init = hmac_sha3_256_algorithm_init,
 	.reinit = hmac_sha3_256_algorithm_reinit,
 	.update = hmac_sha3_256_algorithm_update,
@@ -72,6 +75,7 @@ static struct hmac_algorithm hmac_sha3_384_algorithm = {
 	.name = "hmac-sha3-384",
 	.desc = "HMAC-SHA3-384",
 	.id = HMAC_SHA3_384,
+	.priority = CRYPTO_PRIORITY_GENERIC,
 	.init = hmac_sha3_384_algorithm_init,
 	.reinit = hmac_sha3_384_algorithm_reinit,
 	.update = hmac_sha3_384_algorithm_update,
@@ -88,6 +92,7 @@ static struct hmac_algorithm hmac_sha3_512_algorithm = {
 	.name = "hmac-sha3-512",
 	.desc = "HMAC-SHA3-512",
 	.id = HMAC_SHA3_512,
+	.priority = CRYPTO_PRIORITY_GENERIC,
 	.init = hmac_sha3_512_algorithm_init,
 	.reinit = hmac_sha3_512_algorithm_reinit,
 	.update = hmac_sha3_512_algorithm_update,
@@ -96,10 +101,9 @@ static struct hmac_algorithm hmac_sha3_512_algorithm = {
 	.vector = hmac_sha3_512_algorithm_vector,
 };
 
-static void __init__ hmac_sha3_init(void)
-{
-	crypto_hmac_register(&hmac_sha3_224_algorithm);
-	crypto_hmac_register(&hmac_sha3_256_algorithm);
-	crypto_hmac_register(&hmac_sha3_384_algorithm);
-	crypto_hmac_register(&hmac_sha3_512_algorithm);
-}
+CRYPTO_MODULE_OVER_DIGEST(hmac, hmac_sha3,
+	{ &hmac_sha3_224_algorithm, { ALGORITHM_SHA3_224 } },
+	{ &hmac_sha3_256_algorithm, { ALGORITHM_SHA3_256 } },
+	{ &hmac_sha3_384_algorithm, { ALGORITHM_SHA3_384 } },
+	{ &hmac_sha3_512_algorithm, { ALGORITHM_SHA3_512 } },
+);

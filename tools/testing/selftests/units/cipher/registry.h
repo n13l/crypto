@@ -1,7 +1,7 @@
 /*
  * What the registry tests share: the loadable modules' glue is compiled into
- * the test itself, with crypto_cipher_register() catching what it offers, so
- * that a static build tests it too.
+ * the test itself, with unit_cipher_register() catching what it offers
+ * (catch.h, ahead of the glue), so that a static build tests it too.
  */
 #ifndef __CRYPTO_UNIT_CIPHER_REGISTRY_H__
 #define __CRYPTO_UNIT_CIPHER_REGISTRY_H__
@@ -21,10 +21,13 @@
 static struct cipher_algorithm *registered[32];
 static unsigned int nr_registered;
 
-void
-crypto_cipher_register(struct cipher_algorithm *alg)
+int unit_cipher_register(struct cipher_algorithm *alg);
+
+int
+unit_cipher_register(struct cipher_algorithm *alg)
 {
 	registered[nr_registered++] = alg;
+	return 0;
 }
 
 static struct cipher_algorithm *

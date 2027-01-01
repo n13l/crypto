@@ -1,3 +1,4 @@
+#define __CRYPTO_DIGEST_MODULE__
 #include <crypto/digest.h>
 
 static struct digest_algorithm sha1_null = {
@@ -6,7 +7,4 @@ static struct digest_algorithm sha1_null = {
 	.id = ALGORITHM_SHA1_160,
 };
 
-static void __init__ digest_sha1_null_init(void)
-{
-	crypto_digest_register(&sha1_null);
-}
+CRYPTO_MODULE(digest, digest_sha1_null, &sha1_null);

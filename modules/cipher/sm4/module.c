@@ -4,6 +4,11 @@
 #include <crypto/cipher/sm4.h>
 #include "../registry.h"
 
+/* the canonical glue is compiled against each backend, which says what it is */
+#ifndef CIPHER_MODULE_PRIORITY
+#define CIPHER_MODULE_PRIORITY CRYPTO_PRIORITY_GENERIC
+#endif
+
 /* SM4-CBC */
 
 #define SM4_KEY_OK(len) ((len) == SM4_KEYLEN)
@@ -17,6 +22,7 @@ static struct cipher_algorithm sm4_cbc_algorithm = {
 	.mode = M_CBC,
 	.type = C_TYPE_BLOCK,
 	.dialect = C_DIALECT_NONE,
+	.priority = CIPHER_MODULE_PRIORITY,
 	.ctx_size = sizeof(struct sm4_cbc_entry_state),
 	.key_size = SM4_KEYLEN,
 	.block_size = SM4_BLOCKLEN,
@@ -55,6 +61,7 @@ static struct cipher_algorithm sm4_gcm_algorithm = {
 	.mode = M_GCM,
 	.type = C_TYPE_AEAD,
 	.dialect = C_DIALECT_NONE,
+	.priority = CIPHER_MODULE_PRIORITY,
 	.ctx_size = sizeof(struct cipher_aead_state),
 	.key_size = SM4_KEYLEN,
 	.block_size = SM4_BLOCKLEN,
@@ -74,6 +81,7 @@ static struct cipher_algorithm sm4_ccm_algorithm = {
 	.mode = M_CCM,
 	.type = C_TYPE_AEAD,
 	.dialect = C_DIALECT_NONE,
+	.priority = CIPHER_MODULE_PRIORITY,
 	.ctx_size = sizeof(struct cipher_aead_state),
 	.key_size = SM4_KEYLEN,
 	.block_size = SM4_BLOCKLEN,
@@ -86,9 +94,7 @@ static struct cipher_algorithm sm4_ccm_algorithm = {
 	.encrypt = sm4_ccm_entry_encrypt,
 };
 
-static void __init__ cipher_sm4_init(void)
-{
-	crypto_cipher_register(&sm4_cbc_algorithm);
-	crypto_cipher_register(&sm4_gcm_algorithm);
-	crypto_cipher_register(&sm4_ccm_algorithm);
-}
+CRYPTO_MODULE(cipher, cipher_sm4,
+              &sm4_cbc_algorithm,
+              &sm4_gcm_algorithm,
+              &sm4_ccm_algorithm);

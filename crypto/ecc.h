@@ -43,8 +43,16 @@
  *
  * Group identifiers are the IANA "TLS Supported Groups" code points:
  * https://www.iana.org/assignments/tls-parameters/tls-parameters.xhtml
+ *
+ * Both interfaces <crypto/module.h> describes are here. The registry holds
+ * every group there is a name for, also the ones nothing computes, and is
+ * what identifies a code point off the wire; group_keygen(), group_derive()
+ * and group_encaps() at the end of this file compute with the groups the
+ * build has, called where they are named, and go to the registry only for a
+ * group that would have to be loaded.
  */
 #include <hpc/compiler.h>
+#include <crypto/module.h>
 
 /* Group family. */
 enum group_category {
@@ -129,6 +137,7 @@ struct group_algorithm {
 	fn_group_derive derive;
 	fn_group_encaps encaps;		/* responder side of a KEM group   */
 	unsigned int response_size;	/* responder's key_share, 0: same  */
+	unsigned int priority;		/* enum crypto_priority            */
 };
 
 /* the responder's key_share length */
@@ -168,19 +177,277 @@ crypto_group_encaps(const struct group_algorithm *g, const u8 *peer,
 	return rc;
 }
 
-void crypto_group_register(struct group_algorithm *alg);
+/*
+ * The registry: <crypto/module.h> says what each answers. An entry that can
+ * compute is never passed over for one that only identifies its group,
+ * whichever registered first and whatever their priorities.
+ */
+int crypto_group_register(struct group_algorithm *alg);
+int crypto_group_unregister(struct group_algorithm *alg);
 struct group_algorithm *crypto_group_by_id(unsigned int id);
+struct group_algorithm *crypto_group_get(unsigned int id);
+void crypto_group_put(struct group_algorithm *alg);
 void crypto_group_enum(fn_group_enum fn);
 
 /* Convenience: IANA name for a code point, or NULL if unknown/unregistered. */
 const char *crypto_group_name(unsigned int id);
 
-#if !defined(CONFIG_MODULES) && !defined(__CRYPTO_GROUP_MODULE__)
+/*
+ * ---- built in -------------------------------------------------------------
+ *
+ * The groups the build has itself, called where they are named and through
+ * no pointer: x25519_keygen(priv, pub), x25519_derive(priv, peer, peer_len,
+ * ss) and so on for each HAVE_GROUP_<NAME>_BUILT_IN, with _encaps() for the
+ * hybrids, and the three below for a group that is known by its code point.
+ * A constant id leaves the one call; an id off the wire is a switch over the
+ * groups of the build.
+ *
+ * A group the build does not have is looked up in the registry, where a
+ * module may have registered it. Where nothing can be loaded there is no such
+ * group, and no call through a pointer in what these expand to.
+ *
+ * A module that is loaded beside a group that is built in does not change
+ * what these call (<crypto/module.h>): it is the answer of
+ * crypto_group_by_id() while it is loaded.
+ */
+#if !defined(MODULE) && defined(CONFIG_CRYPTO_GROUP)
 #define __CRYPTO_GROUP_BUILT_IN_READY__
-#ifdef CONFIG_CRYPTO_GROUP
 #include <modules/group/built-in.h>
-#endif
 #undef __CRYPTO_GROUP_BUILT_IN_READY__
 #endif
+
+#ifdef CONFIG_MODULES
+static inline int
+group_module_available(unsigned int id)
+{
+	const struct group_algorithm *g = crypto_group_by_id(id);
+
+	return g && g->keygen && g->derive;
+}
+
+static inline int
+group_module_keygen(unsigned int id, u8 *priv, u8 *pub)
+{
+	const struct group_algorithm *g = crypto_group_by_id(id);
+
+	return g && g->keygen ? g->keygen(g, priv, pub) : -1;
+}
+
+static inline int
+group_module_derive(unsigned int id, const u8 *priv, const u8 *peer,
+                    unsigned int peer_len, u8 *ss)
+{
+	const struct group_algorithm *g = crypto_group_by_id(id);
+
+	return g && g->derive ? g->derive(g, priv, peer, peer_len, ss) : -1;
+}
+
+static inline int
+group_module_encaps(unsigned int id, const u8 *peer, unsigned int peer_len,
+                    u8 *share, u8 *ss)
+{
+	const struct group_algorithm *g = crypto_group_by_id(id);
+
+	return g ? crypto_group_encaps(g, peer, peer_len, share, ss) : -1;
+}
+#else
+static inline int
+group_module_available(unsigned int id)
+{
+	return 0;
+}
+
+static inline int
+group_module_keygen(unsigned int id, u8 *priv, u8 *pub)
+{
+	return -1;
+}
+
+static inline int
+group_module_derive(unsigned int id, const u8 *priv, const u8 *peer,
+                    unsigned int peer_len, u8 *ss)
+{
+	return -1;
+}
+
+static inline int
+group_module_encaps(unsigned int id, const u8 *peer, unsigned int peer_len,
+                    u8 *share, u8 *ss)
+{
+	return -1;
+}
+#endif
+
+/* a Diffie-Hellman group of the build: keygen and derive are its own */
+static inline int
+group_built_in_dh(unsigned int id)
+{
+	switch (id) {
+#ifdef HAVE_GROUP_X25519_BUILT_IN
+	case GROUP_X25519:
+#endif
+#ifdef HAVE_GROUP_SECP256R1_BUILT_IN
+	case GROUP_SECP256R1:
+#endif
+#ifdef HAVE_GROUP_SECP384R1_BUILT_IN
+	case GROUP_SECP384R1:
+#endif
+#ifdef HAVE_GROUP_SM2_BUILT_IN
+	case GROUP_CURVESM2:
+#endif
+	case GROUP_CAT_NONE:		/* no group: a label for the cases */
+		return id != GROUP_CAT_NONE;
+	default:
+		return 0;
+	}
+}
+
+/*
+ * Whether the three below compute with group @id, here and now. (A hybrid
+ * that is itself a module answers for itself: loaded without its curve it
+ * says yes, and refuses each call.)
+ */
+static inline int
+group_available(unsigned int id)
+{
+	if (group_built_in_dh(id))
+		return 1;
+	switch (id) {
+	/* a hybrid computes where its curve does */
+#ifdef HAVE_GROUP_X25519MLKEM768_BUILT_IN
+	case GROUP_X25519MLKEM768:
+		return group_built_in_dh(GROUP_X25519) ||
+		       group_module_available(GROUP_X25519);
+#endif
+#ifdef HAVE_GROUP_SECP256R1MLKEM768_BUILT_IN
+	case GROUP_SECP256R1MLKEM768:
+		return group_built_in_dh(GROUP_SECP256R1) ||
+		       group_module_available(GROUP_SECP256R1);
+#endif
+#ifdef HAVE_GROUP_SECP384R1MLKEM1024_BUILT_IN
+	case GROUP_SECP384R1MLKEM1024:
+		return group_built_in_dh(GROUP_SECP384R1) ||
+		       group_module_available(GROUP_SECP384R1);
+#endif
+	default:
+		return group_module_available(id);
+	}
+}
+
+/* as the keygen of struct group_algorithm, of group @id */
+static inline int
+group_keygen(unsigned int id, u8 *priv, u8 *pub)
+{
+	switch (id) {
+#ifdef HAVE_GROUP_X25519_BUILT_IN
+	case GROUP_X25519:
+		return x25519_keygen(priv, pub);
+#endif
+#ifdef HAVE_GROUP_SECP256R1_BUILT_IN
+	case GROUP_SECP256R1:
+		return secp256r1_keygen(priv, pub);
+#endif
+#ifdef HAVE_GROUP_SECP384R1_BUILT_IN
+	case GROUP_SECP384R1:
+		return secp384r1_keygen(priv, pub);
+#endif
+#ifdef HAVE_GROUP_SM2_BUILT_IN
+	case GROUP_CURVESM2:
+		return sm2_keygen(priv, pub);
+#endif
+#ifdef HAVE_GROUP_X25519MLKEM768_BUILT_IN
+	case GROUP_X25519MLKEM768:
+		return x25519mlkem768_keygen(priv, pub);
+#endif
+#ifdef HAVE_GROUP_SECP256R1MLKEM768_BUILT_IN
+	case GROUP_SECP256R1MLKEM768:
+		return secp256r1mlkem768_keygen(priv, pub);
+#endif
+#ifdef HAVE_GROUP_SECP384R1MLKEM1024_BUILT_IN
+	case GROUP_SECP384R1MLKEM1024:
+		return secp384r1mlkem1024_keygen(priv, pub);
+#endif
+	default:
+		return group_module_keygen(id, priv, pub);
+	}
+}
+
+/* as the derive of struct group_algorithm, of group @id */
+static inline int
+group_derive(unsigned int id, const u8 *priv, const u8 *peer,
+             unsigned int peer_len, u8 *ss)
+{
+	switch (id) {
+#ifdef HAVE_GROUP_X25519_BUILT_IN
+	case GROUP_X25519:
+		return x25519_derive(priv, peer, peer_len, ss);
+#endif
+#ifdef HAVE_GROUP_SECP256R1_BUILT_IN
+	case GROUP_SECP256R1:
+		return secp256r1_derive(priv, peer, peer_len, ss);
+#endif
+#ifdef HAVE_GROUP_SECP384R1_BUILT_IN
+	case GROUP_SECP384R1:
+		return secp384r1_derive(priv, peer, peer_len, ss);
+#endif
+#ifdef HAVE_GROUP_SM2_BUILT_IN
+	case GROUP_CURVESM2:
+		return sm2_derive(priv, peer, peer_len, ss);
+#endif
+#ifdef HAVE_GROUP_X25519MLKEM768_BUILT_IN
+	case GROUP_X25519MLKEM768:
+		return x25519mlkem768_derive(priv, peer, peer_len, ss);
+#endif
+#ifdef HAVE_GROUP_SECP256R1MLKEM768_BUILT_IN
+	case GROUP_SECP256R1MLKEM768:
+		return secp256r1mlkem768_derive(priv, peer, peer_len, ss);
+#endif
+#ifdef HAVE_GROUP_SECP384R1MLKEM1024_BUILT_IN
+	case GROUP_SECP384R1MLKEM1024:
+		return secp384r1mlkem1024_derive(priv, peer, peer_len, ss);
+#endif
+	default:
+		return group_module_derive(id, priv, peer, peer_len, ss);
+	}
+}
+
+/*
+ * As crypto_group_encaps(), of group @id: the encaps of a hybrid, and for a
+ * Diffie-Hellman group a key that is generated, used once and wiped.
+ */
+static inline int
+group_encaps(unsigned int id, const u8 *peer, unsigned int peer_len,
+             u8 *share, u8 *ss)
+{
+	u8 priv[GROUP_DH_PRIVATE_MAX];
+	volatile u8 *wipe = priv;
+	unsigned int i;
+	int rc;
+
+	switch (id) {
+#ifdef HAVE_GROUP_X25519MLKEM768_BUILT_IN
+	case GROUP_X25519MLKEM768:
+		return x25519mlkem768_encaps(peer, peer_len, share, ss);
+#endif
+#ifdef HAVE_GROUP_SECP256R1MLKEM768_BUILT_IN
+	case GROUP_SECP256R1MLKEM768:
+		return secp256r1mlkem768_encaps(peer, peer_len, share, ss);
+#endif
+#ifdef HAVE_GROUP_SECP384R1MLKEM1024_BUILT_IN
+	case GROUP_SECP384R1MLKEM1024:
+		return secp384r1mlkem1024_encaps(peer, peer_len, share, ss);
+#endif
+	default:
+		break;
+	}
+	if (!group_built_in_dh(id))
+		return group_module_encaps(id, peer, peer_len, share, ss);
+	rc = group_keygen(id, priv, share);
+	if (!rc)
+		rc = group_derive(id, priv, peer, peer_len, ss);
+	for (i = 0; i < sizeof(priv); i++)
+		wipe[i] = 0;
+	return rc;
+}
 
 #endif

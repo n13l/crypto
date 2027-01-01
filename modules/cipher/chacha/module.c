@@ -4,6 +4,11 @@
 #include <crypto/cipher/chachapoly.h>
 #include <crypto/cipher/wipe.h>
 
+/* the canonical glue is compiled against each backend, which says what it is */
+#ifndef CIPHER_MODULE_PRIORITY
+#define CIPHER_MODULE_PRIORITY CRYPTO_PRIORITY_GENERIC
+#endif
+
 /* ChaCha20-Poly1305 AEAD (RFC 7539): decrypt expects the 16-byte tag
  * appended to the ciphertext, encrypt appends it to the output. */
 
@@ -108,6 +113,7 @@ static struct cipher_algorithm chachapoly_algorithm = {
 	.mode = M_POLY1305,
 	.type = C_TYPE_AEAD,
 	.dialect = C_DIALECT_NONE,
+	.priority = CIPHER_MODULE_PRIORITY,
 	.ctx_size = sizeof(struct cipher_chachapoly),
 	.key_size = 32,
 	.block_size = CHACHA_BLOCKLEN,
@@ -120,7 +126,4 @@ static struct cipher_algorithm chachapoly_algorithm = {
 	.encrypt = chachapoly_algorithm_encrypt,
 };
 
-static void __init__ cipher_chacha_init(void)
-{
-	crypto_cipher_register(&chachapoly_algorithm);
-}
+CRYPTO_MODULE(cipher, cipher_chacha, &chachapoly_algorithm);

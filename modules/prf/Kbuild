@@ -12,3 +12,7 @@ obj-$(CONFIG_CRYPTO_PRF_TLS1_DYN) += tls1/
 
 obj-$(CONFIG_CRYPTO_PRF_SM3) += sm3/
 obj-$(CONFIG_CRYPTO_PRF_SM3_DYN) += sm3/
+
+# The registry of the family (<crypto/module.h>), where a module can be loaded
+# into it.
+obj-$(CONFIG_MODULES) += registry.o

@@ -1,18 +1,32 @@
 #ifndef __CRYPTO_DIGEST_H__
 #define __CRYPTO_DIGEST_H__
 
+/*
+ * Message digests.
+ *
+ * The header has the two interfaces <crypto/module.h> describes, and one
+ * entry over both:
+ *
+ *   built in   sha256_init() and the rest of each family that the build has,
+ *              and digest_init(), digest_update(), digest_final() over an
+ *              id. Direct calls, inlined when optimizing for speed: no
+ *              pointer to a function is loaded or called.
+ *
+ *   dispatch   struct digest_algorithm and its registry, which is how a
+ *              loaded module is reached, and the best implementation of
+ *              several.
+ *
+ * digest_init() and the two after it take the first where the build has the
+ * digest and the second where it does not, so that one spelling is right in
+ * every build: it costs a call through a pointer only for what had to be
+ * loaded.
+ */
 #include <hpc/compiler.h>
 #include <hpc/array.h>
 #include <hpc/mem/unaligned.h>
 #include <string.h>
 #include <crypto/cleanse.h>
-
-/* Scrub key material; a no-op under CONFIG_CRYPTO_CLEANSE=n. */
-static inline void
-crypto_memzero(void *p, size_t len)
-{
-	crypto_cleanse(p, len);
-}
+#include <crypto/module.h>
 
 #define DIGEST_CTXT_SIZE_MAX 512
 
@@ -44,42 +58,88 @@ enum algorithm_digest {
 	ALGORITHM_DIGEST_LAST
 };
 
-/* data is used as the backend's own context, struct sha512 and the rest */
+struct digest_algorithm;
+
+/*
+ * A digest in progress, of any algorithm: data is the implementation's own
+ * context, struct sha512 and the rest. algo and module are digest_init()'s,
+ * which algorithm this is and, where that is not built in, the
+ * implementation that began it and has to finish it.
+ */
 struct digest {
 	u8 data[DIGEST_CTXT_SIZE_MAX] _align_max;
 	enum algorithm_digest algo;
+	const struct digest_algorithm *module;
 };
 
+const char *digest_get_name(enum algorithm_digest id);
+const char *digest_get_desc(enum algorithm_digest id);
+
+/* ---- dispatch ---------------------------------------------------------- */
+
+/*
+ * An implementation of one digest, as a module registers it. The functions
+ * take the context where struct digest keeps it, at its start.
+ *
+ * digest writes the digest of what was updated so far and leaves the context
+ * as it was, to be updated further. copy makes @dst a second context at the
+ * same point. hash is init, update and digest in one, with no context left.
+ */
 struct digest_algorithm {
-	unsigned int msg_size;
+	unsigned int msg_size;		/* of the digest                    */
 	unsigned int blk_size;
 	unsigned int mac_size;
-	unsigned int ctx_size;
+	unsigned int ctx_size;		/* what it uses of struct digest    */
 	const char *name;
 	const char *desc;
-	unsigned int id;
+	unsigned int id;		/* enum algorithm_digest            */
 	void (*init)(struct digest *);
 	void (*update)(struct digest *, const u8 *, unsigned int);
 	void (*digest)(struct digest *, u8 *);
 	void (*copy)(struct digest *, struct digest *);
 	void (*hash)(const u8 *, unsigned int, u8 *);
 	const u8 *(*zero)(void);
+	unsigned int priority;		/* enum crypto_priority             */
 };
 
-void crypto_digest_register(struct digest_algorithm *alg);
+typedef int (*fn_digest_enum)(struct digest_algorithm *);
+
+/* the registry: <crypto/module.h> says what each answers */
+int crypto_digest_register(struct digest_algorithm *alg);
+int crypto_digest_unregister(struct digest_algorithm *alg);
 struct digest_algorithm *crypto_digest_by_id(unsigned int id);
+struct digest_algorithm *crypto_digest_get(unsigned int id);
+void crypto_digest_put(struct digest_algorithm *alg);
+void crypto_digest_enum(fn_digest_enum fn);
 
-const char *digest_get_name(enum algorithm_digest id);
-const char *digest_get_desc(enum algorithm_digest id);
+/* ---- built in ---------------------------------------------------------- */
 
+/*
+ * The backends the build has, each with its context and its arch_*
+ * functions. The source of a digest module is a backend itself and reads its
+ * own: it defines __CRYPTO_DIGEST_MODULE__ and gets the header down to here.
+ */
+#ifndef __CRYPTO_DIGEST_MODULE__
 #include <modules/built-in.h>
+#endif
+
+/* the contexts and sizes of the families the build has no backend of */
 #include <modules/digest/sha1.h>
 #include <modules/digest/sha2.h>
 #include <modules/digest/sha3.h>
 #include <modules/digest/md5.h>
 #include <modules/digest/sm3.h>
 
-#ifndef __CRYPTO_DIGEST_SHA1_H__
+#ifndef __CRYPTO_DIGEST_MODULE__
+
+/*
+ * A family by name, for a caller that knows which digest it wants. These are
+ * there where the family is built in and nowhere else, so that a call is
+ * either bound to code or does not compile. The generic backends bring the
+ * same names themselves.
+ */
+
+#ifdef HAVE_DIGEST_SHA1_BUILT_IN
 
 static inline void
 sha1_160_init(struct sha1 *ctx)
@@ -101,7 +161,7 @@ sha1_160_final(struct sha1 *ctx, u8 *out)
 
 #endif
 
-#ifndef __CRYPTO_DIGEST_SHA2_H__
+#if defined(HAVE_DIGEST_SHA2_BUILT_IN) && !defined(__CRYPTO_DIGEST_SHA2_H__)
 
 static inline void
 sha224_init(struct sha256 *ctx)
@@ -153,7 +213,7 @@ sha512_final(struct sha512 *ctx, u8 *out)
 
 #endif
 
-#ifndef __CRYPTO_DIGEST_SHA3_H__
+#if defined(HAVE_DIGEST_SHA3_BUILT_IN) && !defined(__CRYPTO_DIGEST_SHA3_H__)
 
 static inline void
 sha3_224_init(struct sha3 *sha3)
@@ -193,7 +253,7 @@ sha3_final(struct sha3 *sha3, u8 *out)
 
 #endif
 
-#ifndef __CRYPTO_DIGEST_MD5_H__
+#if defined(HAVE_DIGEST_MD5_BUILT_IN) && !defined(__CRYPTO_DIGEST_MD5_H__)
 
 static inline void
 md5_init(struct md5 *ctx)
@@ -215,7 +275,7 @@ md5_final(struct md5 *ctx, u8 *out)
 
 #endif
 
-#ifndef __CRYPTO_DIGEST_SM3_H__
+#if defined(HAVE_DIGEST_SM3_BUILT_IN) && !defined(__CRYPTO_DIGEST_SM3_H__)
 
 static inline void
 sm3_init(struct sm3 *ctx)
@@ -237,22 +297,124 @@ sm3_final(struct sm3 *ctx, u8 *out)
 
 #endif
 
+/* ---- a digest by its id ------------------------------------------------ */
+
+/*
+ * What is not built in, through the registry. A build without loadable
+ * modules has no registry to ask and these are the refusal alone.
+ */
+#ifdef CONFIG_MODULES
+
+static inline int
+digest_module_available(enum algorithm_digest algo)
+{
+	const struct digest_algorithm *alg = crypto_digest_by_id(algo);
+
+	return alg && alg->init && alg->ctx_size <= DIGEST_CTXT_SIZE_MAX;
+}
+
+static inline int
+digest_module_init(struct digest *d, enum algorithm_digest algo)
+{
+	const struct digest_algorithm *alg = crypto_digest_by_id(algo);
+
+	/* one that computes, in a context that is room enough for it */
+	if (!alg || !alg->init || alg->ctx_size > sizeof(d->data)) {
+		d->algo = (enum algorithm_digest)0;
+		d->module = NULL;
+		return -1;
+	}
+	d->algo = algo;
+	d->module = alg;
+	alg->init(d);
+	return 0;
+}
+
+static inline int
+digest_module_update(struct digest *d, const u8 *data, unsigned int len)
+{
+	if (!d->module)
+		return -1;
+	d->module->update(d, data, len);
+	return 0;
+}
+
+static inline int
+digest_module_final(struct digest *d, u8 *out)
+{
+	if (!d->module)
+		return -1;
+	d->module->digest(d, out);
+	return 0;
+}
+
+#else
+
+static inline int
+digest_module_available(enum algorithm_digest algo)
+{
+	(void)algo;
+	return 0;
+}
+
+static inline int
+digest_module_init(struct digest *d, enum algorithm_digest algo)
+{
+	(void)algo;
+	d->algo = (enum algorithm_digest)0;
+	d->module = NULL;
+	return -1;
+}
+
+static inline int
+digest_module_update(struct digest *d, const u8 *data, unsigned int len)
+{
+	(void)d; (void)data; (void)len;
+	return -1;
+}
+
+static inline int
+digest_module_final(struct digest *d, u8 *out)
+{
+	(void)d; (void)out;
+	return -1;
+}
+
+#endif
+
 /*
  * Digest dispatch: a switch over the *dense* enum algorithm_digest (values
- * 1..11). Density lets the compiler pick the best lowering and fully inline it
- * -- no function-pointer call. On some targets that is an indexed jump table
- * (bounds check + one indirect jump); on others, notably modern aarch64, the
- * compiler deliberately avoids the indirect branch (cores mispredict it and it
- * gains little from the BTB) and emits a balanced tree of predictable direct
+ * 1..11), with a case for every digest the build has. Density lets the
+ * compiler pick the best lowering and fully inline it -- no function-pointer
+ * call. On some targets that is an indexed jump table (bounds check + one
+ * indirect jump); on others, notably modern aarch64, the compiler
+ * deliberately avoids the indirect branch (cores mispredict it and it gains
+ * little from the BTB) and emits a balanced tree of predictable direct
  * branches instead. Either shape is effectively free; the algorithm id is
  * public, so no constant-time masking is needed.
  *
- * All three return 0, or -1 for an algorithm this build does not have (see
- * digest_available()). An init that fails leaves the context without one, so
- * the update and the final after it fail too, and |out| is not written.
+ * A digest the build does not have is not one of the cases, and goes to the
+ * registry: an implementation that was loaded is called through its
+ * structure, and where nothing can be loaded there is none.
+ *
+ * All three return 0, or -1 for an algorithm that is neither built in nor
+ * registered (see digest_available()). An init that fails leaves the context
+ * without one, so the update and the final after it fail too, and |out| is
+ * not written.
+ *
+ * A context is finished by the implementation that began it. Built in that is
+ * the one there is; loaded it is the one the registry answered when
+ * digest_init() asked, whatever is loaded or withdrawn after.
+ *
+ * So where modules can be loaded digest_update() and digest_final() keep the
+ * registry's case whatever digest_init() was given: they are handed a
+ * context, and any context may be one a module began. What is built in still
+ * runs through none of it, but the case is there. The calls that have no
+ * such case in any build are the ones that name their digest, above: they
+ * take that digest's own context.
  */
 
-/* Whether this build can compute |algo|. */
+/* Whether |algo| can be computed: built in, or registered now. */
 static inline int
 digest_available(enum algorithm_digest algo)
 {
@@ -278,31 +440,37 @@ digest_available(enum algorithm_digest algo)
 #ifdef HAVE_DIGEST_SM3_BUILT_IN
 	case ALGORITHM_SM3:      return 1;
 #endif
-	default: return 0;
+	default: return digest_module_available(algo);
 	}
 }
 
 static inline int
 digest_init(struct digest *d, enum algorithm_digest algo)
 {
-	if (!digest_available(algo)) {
-		d->algo = (enum algorithm_digest)0;
-		return -1;
-	}
 	d->algo = algo;
 	switch (algo) {
+#ifdef HAVE_DIGEST_SHA1_BUILT_IN
 	case ALGORITHM_SHA1_160: arch_sha1_160_init((struct sha1 *)d);   return 0;
+#endif
+#ifdef HAVE_DIGEST_SHA2_BUILT_IN
 	case ALGORITHM_SHA2_224: arch_sha2_224_init((struct sha256 *)d); return 0;
 	case ALGORITHM_SHA2_256: arch_sha2_256_init((struct sha256 *)d); return 0;
 	case ALGORITHM_SHA2_384: arch_sha2_384_init((struct sha512 *)d); return 0;
 	case ALGORITHM_SHA2_512: arch_sha2_512_init((struct sha512 *)d); return 0;
+#endif
+#ifdef HAVE_DIGEST_SHA3_BUILT_IN
 	case ALGORITHM_SHA3_224: arch_sha3_init((struct sha3 *)d, SHA3_224_DIGEST_SIZE); return 0;
 	case ALGORITHM_SHA3_256: arch_sha3_init((struct sha3 *)d, SHA3_256_DIGEST_SIZE); return 0;
 	case ALGORITHM_SHA3_384: arch_sha3_init((struct sha3 *)d, SHA3_384_DIGEST_SIZE); return 0;
 	case ALGORITHM_SHA3_512: arch_sha3_init((struct sha3 *)d, SHA3_512_DIGEST_SIZE); return 0;
+#endif
+#ifdef HAVE_DIGEST_MD5_BUILT_IN
 	case ALGORITHM_MD5:      arch_md5_init((struct md5 *)d);         return 0;
+#endif
+#ifdef HAVE_DIGEST_SM3_BUILT_IN
 	case ALGORITHM_SM3:      arch_sm3_init((struct sm3 *)d);         return 0;
-	default: return -1;
+#endif
+	default: return digest_module_init(d, algo);
 	}
 }
 
@@ -310,18 +478,28 @@ static inline int
 digest_update(struct digest *d, const u8 *data, unsigned int len)
 {
 	switch (d->algo) {
+#ifdef HAVE_DIGEST_SHA1_BUILT_IN
 	case ALGORITHM_SHA1_160: arch_sha1_160_update((struct sha1 *)d, data, len);   return 0;
+#endif
+#ifdef HAVE_DIGEST_SHA2_BUILT_IN
 	case ALGORITHM_SHA2_224:
 	case ALGORITHM_SHA2_256: arch_sha2_256_update((struct sha256 *)d, data, len); return 0;
 	case ALGORITHM_SHA2_384:
 	case ALGORITHM_SHA2_512: arch_sha2_512_update((struct sha512 *)d, data, len); return 0;
+#endif
+#ifdef HAVE_DIGEST_SHA3_BUILT_IN
 	case ALGORITHM_SHA3_224:
 	case ALGORITHM_SHA3_256:
 	case ALGORITHM_SHA3_384:
 	case ALGORITHM_SHA3_512: arch_sha3_256_update((struct sha3 *)d, data, len);   return 0;
+#endif
+#ifdef HAVE_DIGEST_MD5_BUILT_IN
 	case ALGORITHM_MD5:      arch_md5_update((struct md5 *)d, data, len);         return 0;
+#endif
+#ifdef HAVE_DIGEST_SM3_BUILT_IN
 	case ALGORITHM_SM3:      arch_sm3_update((struct sm3 *)d, data, len);         return 0;
-	default: return -1;
+#endif
+	default: return digest_module_update(d, data, len);
 	}
 }
 
@@ -329,18 +507,28 @@ static inline int
 digest_final(struct digest *d, u8 *out)
 {
 	switch (d->algo) {
+#ifdef HAVE_DIGEST_SHA1_BUILT_IN
 	case ALGORITHM_SHA1_160: arch_sha1_160_final((struct sha1 *)d, out);   return 0;
+#endif
+#ifdef HAVE_DIGEST_SHA2_BUILT_IN
 	case ALGORITHM_SHA2_224: arch_sha2_224_final((struct sha256 *)d, out); return 0;
 	case ALGORITHM_SHA2_256: arch_sha2_256_final((struct sha256 *)d, out); return 0;
 	case ALGORITHM_SHA2_384: arch_sha2_384_final((struct sha512 *)d, out); return 0;
 	case ALGORITHM_SHA2_512: arch_sha2_512_final((struct sha512 *)d, out); return 0;
+#endif
+#ifdef HAVE_DIGEST_SHA3_BUILT_IN
 	case ALGORITHM_SHA3_224:
 	case ALGORITHM_SHA3_256:
 	case ALGORITHM_SHA3_384:
 	case ALGORITHM_SHA3_512: arch_sha3_256_final((struct sha3 *)d, out);   return 0;
+#endif
+#ifdef HAVE_DIGEST_MD5_BUILT_IN
 	case ALGORITHM_MD5:      arch_md5_final((struct md5 *)d, out);         return 0;
+#endif
+#ifdef HAVE_DIGEST_SM3_BUILT_IN
 	case ALGORITHM_SM3:      arch_sm3_final((struct sm3 *)d, out);         return 0;
-	default: return -1;
+#endif
+	default: return digest_module_final(d, out);
 	}
 }
 
@@ -366,8 +554,11 @@ digest_final(struct digest *d, u8 *out)
  * workload.
  *
  * Being statements they return nothing: with an algorithm this build does not
- * have they do nothing and |_out| keeps what it held. Ask digest_available()
- * first where the id is not known to be one it has.
+ * have they do nothing and |_out| keeps what it held. They are the built-in
+ * interface and no more: a table of labels has no entry for a module, and a
+ * digest that was loaded is not reached through them. Ask whether the build
+ * has the digest, HAVE_DIGEST_*_BUILT_IN, where the id is not known to be one
+ * of its own.
  */
 
 #define digest_init_ct(_digest, _algo) do { \
@@ -460,5 +651,7 @@ digest_final(struct digest *d, u8 *out)
 	_sm3:    arch_sm3_final((struct sm3 *)_d, _o); break; \
 	_undef:  break; \
 } while (0)
+
+#endif /* !__CRYPTO_DIGEST_MODULE__ */
 
 #endif

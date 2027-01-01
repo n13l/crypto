@@ -2,6 +2,7 @@
  * The AES and ChaCha20-Poly1305 registry entries (modules/cipher/), over the
  * backends the build selected.
  */
+#include "catch.h"
 #include "../../../../../modules/cipher/aes/module.c"
 #include "../../../../../modules/cipher/chacha/module.c"
 #include "registry.h"

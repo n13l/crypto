@@ -23,8 +23,24 @@
 #ifndef __CRYPTO_CIPHER_H__
 #define __CRYPTO_CIPHER_H__
 
-/* Intrusive, lockless and hardware accelerated cryptography operations. */
+/*
+ * Intrusive, lockless and hardware accelerated cryptography operations.
+ *
+ * Ciphers, in the two interfaces <crypto/module.h> describes:
+ *
+ *   built in   the functions of each cipher the build has, under
+ *              <crypto/cipher/>: aes128_cbc_encrypt(), aes_gcm_encrypt(),
+ *              chacha20_poly1305_encrypt() and the rest, each over its own
+ *              context. Direct calls; this header includes the ones that
+ *              are there.
+ *
+ *   dispatch   struct cipher_algorithm and its registry, which is how a
+ *              loaded cipher is reached: one shape for every cipher and
+ *              mode, over struct cipher, with the keying rules of
+ *              modules/cipher/registry.h.
+ */
 #include <hpc/compiler.h>
+#include <crypto/module.h>
 
 /* the largest is ARIA-CBC: both key schedules, plus the key and IV */
 #define CIPHER_CTXT_SIZE_MAX 768
@@ -97,6 +113,9 @@ enum {
 	C_LAST
 };
 
+/* ---- dispatch ---------------------------------------------------------- */
+
+/* a cipher that was keyed, of any registered algorithm */
 struct cipher {
 	u8 data[CIPHER_CTXT_SIZE_MAX] _align_max;
 };
@@ -144,45 +163,93 @@ struct cipher_algorithm {
 	unsigned int key_size;
 	unsigned int block_size;
 	unsigned int iv_size;
-	unsigned int id;
-	unsigned int index;
+	unsigned int id;		/* the cipher, C_AES128 and the rest */
+	unsigned int index;		/* what it is found under: below    */
 	unsigned int type;
 	unsigned int mode;
 	unsigned int dialect;
 	const char *name;
 	const char *desc;
+	unsigned int priority;		/* enum crypto_priority             */
 };
 
-/* C_LAST needs 5 bits, M_LAST 4: index = mode:4 | cipher:5 */
+/*
+ * A cipher in a mode is one algorithm, and the two together are what the
+ * registry finds it under: crypto_cipher_by_id(crypto_cipher_mkid(C_AES128,
+ * M_GCM, C_DIALECT_NONE)). Registering writes that to the entry's index.
+ *
+ * C_LAST needs 5 bits, M_LAST 4: index = mode:4 | cipher:5
+ */
 #define crypto_cipher_mkid(cipher, mode, dialect) (((mode) << 5) | (cipher))
 
-void crypto_cipher_register(struct cipher_algorithm *alg);
+/* the registry: <crypto/module.h> says what each answers */
+int crypto_cipher_register(struct cipher_algorithm *alg);
+int crypto_cipher_unregister(struct cipher_algorithm *alg);
 struct cipher_algorithm *crypto_cipher_by_id(unsigned int id);
+struct cipher_algorithm *crypto_cipher_get(unsigned int id);
+void crypto_cipher_put(struct cipher_algorithm *alg);
 void crypto_cipher_enum(fn_cipher_enum fn);
 
-#if !defined(CONFIG_MODULES) && !defined(__CRYPTO_CIPHER_MODULE__)
+/* ---- built in ---------------------------------------------------------- */
+
+/*
+ * ---- built in -------------------------------------------------------------
+ *
+ * The ciphers the build has, called where they are named: each header below
+ * is the cipher's own (<crypto/cipher/aes/gcm.h> and so on) and defines
+ * HAVE_CIPHER_<NAME>_BUILT_IN. A cipher is built in where it was chosen in a
+ * build that loads nothing, and where one of its backends is =y in a build
+ * that does; a backend that is =m is CONFIG_..._MODULE, is not counted here,
+ * and is reached through what it registers.
+ *
+ * The source of a cipher module defines __CRYPTO_CIPHER_MODULE__ and gets the
+ * header down to here: it includes the header of the one cipher it is made
+ * of.
+ */
+#ifndef __CRYPTO_CIPHER_MODULE__
 #define __CRYPTO_CIPHER_BUILT_IN_READY__
-#ifdef CONFIG_CRYPTO_CIPHER_AES
+#if defined(CONFIG_CRYPTO_CIPHER_AES_DYN_GENERIC) + \
+    defined(CONFIG_CRYPTO_CIPHER_AES_DYN_AWS_X86_64) + \
+    defined(CONFIG_CRYPTO_CIPHER_AES_DYN_AWS_ARMV8) > 1
+#error "AES: one backend is built in (=y); the others are modules (=m)"
+#endif
+#if defined(CONFIG_CRYPTO_CIPHER_CHACHA20_DYN_GENERIC) + \
+    defined(CONFIG_CRYPTO_CIPHER_CHACHA20_DYN_AWS_X86_64) + \
+    defined(CONFIG_CRYPTO_CIPHER_CHACHA20_DYN_AWS_ARMV8) + \
+    defined(CONFIG_CRYPTO_CIPHER_CHACHA20_DYN_AWS_FUSED_ARMV8) > 1
+#error "ChaCha20: one backend is built in (=y); the others are modules (=m)"
+#endif
+
+#if defined(CONFIG_CRYPTO_CIPHER_AES) || \
+    defined(CONFIG_CRYPTO_CIPHER_AES_DYN_GENERIC) || \
+    defined(CONFIG_CRYPTO_CIPHER_AES_DYN_AWS_X86_64) || \
+    defined(CONFIG_CRYPTO_CIPHER_AES_DYN_AWS_ARMV8)
 #include <modules/cipher/aes/built-in.h>
 #endif
-#ifdef CONFIG_CRYPTO_CIPHER_CHACHA20
+#if defined(CONFIG_CRYPTO_CIPHER_CHACHA20) || \
+    defined(CONFIG_CRYPTO_CIPHER_CHACHA20_DYN_GENERIC) || \
+    defined(CONFIG_CRYPTO_CIPHER_CHACHA20_DYN_AWS_X86_64) || \
+    defined(CONFIG_CRYPTO_CIPHER_CHACHA20_DYN_AWS_ARMV8) || \
+    defined(CONFIG_CRYPTO_CIPHER_CHACHA20_DYN_AWS_FUSED_ARMV8)
 #include <modules/cipher/chacha/built-in.h>
 #endif
-#ifdef CONFIG_CRYPTO_CIPHER_DES3
+#if defined(CONFIG_CRYPTO_CIPHER_DES3) || defined(CONFIG_CRYPTO_CIPHER_DES3_DYN)
 #include <modules/cipher/des3/built-in.h>
 #endif
-#ifdef CONFIG_CRYPTO_CIPHER_RC4
+#if defined(CONFIG_CRYPTO_CIPHER_RC4) || defined(CONFIG_CRYPTO_CIPHER_RC4_DYN)
 #include <modules/cipher/rc4/built-in.h>
 #endif
-#ifdef CONFIG_CRYPTO_CIPHER_SM4
+#if defined(CONFIG_CRYPTO_CIPHER_SM4) || defined(CONFIG_CRYPTO_CIPHER_SM4_DYN)
 #include <modules/cipher/sm4/built-in.h>
 #endif
-#ifdef CONFIG_CRYPTO_CIPHER_ARIA
+#if defined(CONFIG_CRYPTO_CIPHER_ARIA) || defined(CONFIG_CRYPTO_CIPHER_ARIA_DYN)
 #include <modules/cipher/aria/built-in.h>
 #endif
-#ifdef CONFIG_CRYPTO_CIPHER_CAMELLIA
+#if defined(CONFIG_CRYPTO_CIPHER_CAMELLIA) || \
+    defined(CONFIG_CRYPTO_CIPHER_CAMELLIA_DYN)
 #include <modules/cipher/camellia/built-in.h>
 #endif
+
 #undef __CRYPTO_CIPHER_BUILT_IN_READY__
 #endif
 

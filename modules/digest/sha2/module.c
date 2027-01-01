@@ -1,4 +1,5 @@
 #define __CRYPTO_DIGEST_SHA2_H__
+#define __CRYPTO_DIGEST_MODULE__
 #include <crypto/digest.h>
 #include <modules/digest/sha2.h>
 
@@ -34,6 +35,7 @@ struct digest_algorithm sha2_224 = {
 	.name = "sha2-224",
 	.desc = "sha2-224-generic",
 	.id = ALGORITHM_SHA2_224,
+	.priority = CRYPTO_PRIORITY_GENERIC,
 	.init = sha224_init,
 	.copy = sha256_copy,
 	.update = sha224_update,
@@ -49,6 +51,7 @@ struct digest_algorithm sha2_256 = {
 	.name = "sha2-256",
 	.desc = "sha2-256-generic",
 	.id = ALGORITHM_SHA2_256,
+	.priority = CRYPTO_PRIORITY_GENERIC,
 	.init = sha256_init,
 	.copy = sha256_copy,
 	.update = sha256_update,
@@ -64,6 +67,7 @@ struct digest_algorithm sha2_384 = {
 	.name = "sha2-384",
 	.desc = "sha2-384-generic",
 	.id = ALGORITHM_SHA2_384,
+	.priority = CRYPTO_PRIORITY_GENERIC,
 	.init = sha384_init,
 	.copy = sha384_copy,
 	.update = sha384_update,
@@ -79,6 +83,7 @@ struct digest_algorithm sha2_512 = {
 	.name = "sha2-512",
 	.desc = "sha2-512-generic",
 	.id = ALGORITHM_SHA2_512,
+	.priority = CRYPTO_PRIORITY_GENERIC,
 	.init = sha512_init,
 	.copy = sha384_copy,
 	.update = sha512_update,
@@ -86,10 +91,4 @@ struct digest_algorithm sha2_512 = {
 	.hash = sha512
 };
 
-static void __init__ digest_sha2_init(void)
-{
-	crypto_digest_register(&sha2_224);
-	crypto_digest_register(&sha2_256);
-	crypto_digest_register(&sha2_384);
-	crypto_digest_register(&sha2_512);
-}
+CRYPTO_MODULE(digest, digest_sha2, &sha2_224, &sha2_256, &sha2_384, &sha2_512);

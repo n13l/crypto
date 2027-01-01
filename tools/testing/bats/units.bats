@@ -156,6 +156,96 @@ run_unit() {
     run_unit test_cleanse
 }
 
-@test "units: modules cmocka group (every loadable module)" {
+@test "units: modules cmocka group (every loadable module: loaded, checked, unloaded)" {
     run_unit test_modules
+}
+
+@test "units: registry cmocka group (what the families register with, looked up while written)" {
+    run_unit test_registry
+}
+
+@test "units: static cmocka group (the built-in interface, against known answers)" {
+    run_unit test_static
+}
+
+# indirect <object> [function-regex] - the functions of an object that call
+# or jump through a register or through memory, which is what a pointer to a
+# function is called with. The table of a switch is a jump of that kind too
+# and is told apart by the scaled index that computes it. Only what the
+# symbol table calls a function is looked at: assembly keeps its constants
+# beside its code, and those disassemble into anything.
+indirect() {
+    local od="${OBJDUMP:-${CROSS_COMPILE:-}objdump}"
+    {
+        "${od}" -t "$1" 2>/dev/null | awk '$3 == "F" || $2 ~ /F$/ { print "F", $NF }'
+        "${od}" -d --no-show-raw-insn "$1" 2>/dev/null
+    } | awk -v want="${2:-}" '
+        $1 == "F" && NF == 2 { isf[$2] = 1; next }
+        /^[0-9a-f]+ <[^>]+>:$/ { fn = substr($2, 2, length($2) - 3); p1 = p2 = p3 = cur = ""; next }
+        !isf[fn] || (want != "" && fn !~ want) { next }
+        { p3 = p2; p2 = p1; p1 = cur; cur = $0 }
+        # aarch64, with its pointer-authenticating forms, and x86
+        /\t(blr|blraa|blrab|blraaz|blrabz)\t/ || /\tcall[a-z]*[ \t]+\*/ { print fn; next }
+        /\t(br|braa|brab|braaz|brabz)\t/ {
+            if ((p1 p2 p3) !~ /(sxt[bhw]|uxt[bhw]) #2/) print fn
+            next
+        }
+        /\tjmp[a-z]*[ \t]+\*/ {
+            if ($0 !~ /\*[-0-9a-fx]*\(,%[a-z0-9]+,[48]\)/ &&
+                (p1 p2 p3) !~ /movs[lw]q[ \t].*\(%[a-z0-9]+,%[a-z0-9]+,4\)/) print fn
+        }
+    ' | sort -u
+}
+
+# probes <binary> <prefix> - the probe functions of test_static, by prefix
+probes() {
+    "${OBJDUMP:-${CROSS_COMPILE:-}objdump}" -d --no-show-raw-insn "$1" 2>/dev/null |
+    awk -v want="^$2" '/^[0-9a-f]+ <[^>]+>:$/ { fn = substr($2, 2, length($2) - 3); if (fn ~ want) print fn }'
+}
+
+@test "static: what is built in is called through no pointer to a function" {
+    local bin found
+    bin="$(unit_bin test_static)"
+    [ -n "${bin}" ] || skip "not built (make test)"
+    [ -n "$(probes "${bin}" main)" ] || skip "no objdump that reads this build"
+    [ -n "$(probes "${bin}" static_)" ] || skip "nothing is built in"
+
+    found="$(indirect "${bin}" '^static_')"
+    if [ -n "${found}" ]; then
+        echo "through a register: ${found}" >&3
+    fi
+    [ -z "${found}" ]
+}
+
+@test "static: what is not built in is dispatched, and only that" {
+    local bin found
+    bin="$(unit_bin test_static)"
+    [ -n "${bin}" ] || skip "not built (make test)"
+    [ -n "$(probes "${bin}" main)" ] || skip "no objdump that reads this build"
+    [ -n "$(probes "${bin}" dispatch_)" ] || skip "nothing can be loaded: there is no dispatch"
+
+    # the check above holds of something: each of these probes is of an
+    # algorithm that would have to be loaded, and each calls through a pointer
+    found="$(indirect "${bin}" '^dispatch_')"
+    [ "${found}" = "$(probes "${bin}" dispatch_ | sort -u)" ]
+}
+
+# Where nothing can be loaded the library itself calls through no pointer:
+# what an algorithm is built over it calls by name - an HMAC its digest, a
+# hybrid group its curve and its ML-KEM. The one call that is left is an
+# enumeration of the registry calling the function it was given.
+@test "static: the library calls through no pointer where nothing is loaded" {
+    local bin lib found
+    bin="$(unit_bin test_static)"
+    [ -n "${bin}" ] || skip "not built (make test)"
+    [ -n "$(probes "${bin}" main)" ] || skip "no objdump that reads this build"
+    [ -z "$(probes "${bin}" dispatch_)" ] || skip "modules can be loaded: the registries dispatch"
+    lib="$(dirname "${bin}")/../../../../modules/built-in.o"
+    [ -f "${lib}" ] || skip "no library beside the test"
+
+    found="$(indirect "${lib}" | grep -v -x -e crypto_group_enum || true)"
+    if [ -n "${found}" ]; then
+        echo "through a register: ${found}" >&3
+    fi
+    [ -z "${found}" ]
 }

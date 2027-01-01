@@ -4,6 +4,10 @@
 #define __CRYPTO_DIGEST_SM3_H__
 #define SM3_DIGEST_SIZE 32
 #define SM3_BLOCK_SIZE  64
+/* one backend of a digest is built in: another is a loadable module */
+#ifdef HAVE_DIGEST_SM3_BUILT_IN
+#error "SM3: one backend is built in (=y); the others are modules (=m)"
+#endif
 #define HAVE_DIGEST_SM3_BUILT_IN 1
 
 #ifndef CONFIG_SILENT

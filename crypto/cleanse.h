@@ -39,6 +39,13 @@ crypto_cleanse(void *p, size_t len)
 #endif
 }
 
+/* Scrub key material; a no-op under CONFIG_CRYPTO_CLEANSE=n. */
+static inline void
+crypto_memzero(void *p, size_t len)
+{
+	crypto_cleanse(p, len);
+}
+
 /*
  * What a function that has returned left in its frame: registers the compiler
  * spilled, the working space of an assembly routine. No variable names those,

@@ -2,10 +2,12 @@
  * The SM4 registry entries. SM4 is off by default, so a build without it has the
  * implementation compiled into this test.
  */
+#include "catch.h"
 #include "../../../../../modules/cipher/sm4/module.c"
 #include "registry.h"
 
-#ifndef CONFIG_CRYPTO_CIPHER_SM4
+#if !defined(CONFIG_CRYPTO_CIPHER_SM4) && \
+    !defined(CONFIG_CRYPTO_CIPHER_SM4_DYN)
 #include "../../../../../modules/cipher/sm4/sm4.c"
 #include "../../../../../modules/cipher/sm4/gcm-backend.h"
 #define GCM_ENCRYPT_AAD sm4_gcm_encrypt_aad

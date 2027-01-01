@@ -5,6 +5,11 @@
 #include <crypto/cipher/aes/gcm.h>
 #include "../registry.h"
 
+/* the canonical glue is compiled against each backend, which says what it is */
+#ifndef CIPHER_MODULE_PRIORITY
+#define CIPHER_MODULE_PRIORITY CRYPTO_PRIORITY_GENERIC
+#endif
+
 /* AES-128/256-CBC */
 
 #define AES128_KEY_OK(len) ((len) == AES128_KEYLEN)
@@ -19,6 +24,7 @@ static struct cipher_algorithm aes128_cbc_algorithm = {
 	.mode = M_CBC,
 	.type = C_TYPE_BLOCK,
 	.dialect = C_DIALECT_NONE,
+	.priority = CIPHER_MODULE_PRIORITY,
 	.ctx_size = sizeof(struct aes128_cbc_entry_state),
 	.key_size = AES128_KEYLEN,
 	.block_size = AES_BLOCKLEN,
@@ -44,6 +50,7 @@ static struct cipher_algorithm aes256_cbc_algorithm = {
 	.mode = M_CBC,
 	.type = C_TYPE_BLOCK,
 	.dialect = C_DIALECT_NONE,
+	.priority = CIPHER_MODULE_PRIORITY,
 	.ctx_size = sizeof(struct aes256_cbc_entry_state),
 	.key_size = AES256_KEYLEN,
 	.block_size = AES_BLOCKLEN,
@@ -76,6 +83,7 @@ static struct cipher_algorithm aes128_gcm_algorithm = {
 	.mode = M_GCM,
 	.type = C_TYPE_AEAD,
 	.dialect = C_DIALECT_NONE,
+	.priority = CIPHER_MODULE_PRIORITY,
 	.ctx_size = sizeof(struct cipher_aead_state),
 	.key_size = AES128_KEYLEN,
 	.block_size = AES_BLOCKLEN,
@@ -95,6 +103,7 @@ static struct cipher_algorithm aes256_gcm_algorithm = {
 	.mode = M_GCM,
 	.type = C_TYPE_AEAD,
 	.dialect = C_DIALECT_NONE,
+	.priority = CIPHER_MODULE_PRIORITY,
 	.ctx_size = sizeof(struct cipher_aead_state),
 	.key_size = AES256_KEYLEN,
 	.block_size = AES_BLOCKLEN,
@@ -107,11 +116,11 @@ static struct cipher_algorithm aes256_gcm_algorithm = {
 	.encrypt = aes_gcm_entry_encrypt,
 };
 
-static void __init__ cipher_aes_init(void)
+static void __init__priority__(CRYPTO_MODULE_SETUP) cipher_aes_setup(void)
 {
 	aes_init_keygen_tables();
-	crypto_cipher_register(&aes128_cbc_algorithm);
-	crypto_cipher_register(&aes256_cbc_algorithm);
-	crypto_cipher_register(&aes128_gcm_algorithm);
-	crypto_cipher_register(&aes256_gcm_algorithm);
 }
+
+CRYPTO_MODULE(cipher, cipher_aes,
+              &aes128_cbc_algorithm, &aes256_cbc_algorithm,
+              &aes128_gcm_algorithm, &aes256_gcm_algorithm);

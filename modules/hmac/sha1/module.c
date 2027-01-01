@@ -1,3 +1,4 @@
+#define __CRYPTO_DIGEST_MODULE__
 #define __CRYPTO_HMAC_MODULE__
 #include <crypto/hmac.h>
 #include "../module.h"
@@ -24,6 +25,7 @@ static struct hmac_algorithm hmac_sha1_160_algorithm = {
 	.name = "hmac-sha1-160",
 	.desc = "HMAC-SHA1-160",
 	.id = HMAC_SHA1,
+	.priority = CRYPTO_PRIORITY_GENERIC,
 	.init = hmac_sha1_160_algorithm_init,
 	.reinit = hmac_sha1_160_algorithm_reinit,
 	.update = hmac_sha1_160_algorithm_update,
@@ -32,7 +34,6 @@ static struct hmac_algorithm hmac_sha1_160_algorithm = {
 	.vector = hmac_sha1_160_algorithm_vector,
 };
 
-static void __init__ hmac_sha1_init(void)
-{
-	crypto_hmac_register(&hmac_sha1_160_algorithm);
-}
+CRYPTO_MODULE_OVER_DIGEST(hmac, hmac_sha1,
+	{ &hmac_sha1_160_algorithm, { ALGORITHM_SHA1_160 } },
+);

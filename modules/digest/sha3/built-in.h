@@ -12,6 +12,10 @@
 
 #define __CRYPTO_DIGEST_SHA3_H__
 #define __MODULES_DIGEST_SHA3_H__
+/* one backend of a digest is built in: another is a loadable module */
+#ifdef HAVE_DIGEST_SHA3_BUILT_IN
+#error "SHA-3: one backend is built in (=y); the others are modules (=m)"
+#endif
 #define HAVE_DIGEST_SHA3_BUILT_IN 1
 
 #ifndef CONFIG_SILENT

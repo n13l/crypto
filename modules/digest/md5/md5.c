@@ -182,14 +182,20 @@ md5_update(struct md5 *ctx, const u8 *buf, unsigned int len)
 	ctx->len += len;
 
 	if (ctx->count) {
-		unsigned int fill = MD5_BLK_SIZE - ctx->count;
+		/*
+		 * Less than a block, always. Said here, so that the compiler
+		 * knows it too and a context that was written over cannot
+		 * take the copies below out of its buffer.
+		 */
+		unsigned int count = ctx->count % MD5_BLK_SIZE;
+		unsigned int fill = MD5_BLK_SIZE - count;
 
 		if (len < fill) {
-			memcpy(ctx->buf + ctx->count, buf, len);
-			ctx->count += len;
+			memcpy(ctx->buf + count, buf, len);
+			ctx->count = count + len;
 			return;
 		}
-		memcpy(ctx->buf + ctx->count, buf, fill);
+		memcpy(ctx->buf + count, buf, fill);
 		md5_transform(ctx, ctx->buf);
 		ctx->count = 0;
 		buf += fill;

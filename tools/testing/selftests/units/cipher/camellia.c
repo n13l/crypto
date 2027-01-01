@@ -2,10 +2,12 @@
  * The CAMELLIA registry entries. CAMELLIA is off by default, so a build without it has the
  * implementation compiled into this test.
  */
+#include "catch.h"
 #include "../../../../../modules/cipher/camellia/module.c"
 #include "registry.h"
 
-#ifndef CONFIG_CRYPTO_CIPHER_CAMELLIA
+#if !defined(CONFIG_CRYPTO_CIPHER_CAMELLIA) && \
+    !defined(CONFIG_CRYPTO_CIPHER_CAMELLIA_DYN)
 #include "../../../../../modules/cipher/camellia/camellia.c"
 #include "../../../../../modules/cipher/camellia/gcm-backend.h"
 #define GCM_ENCRYPT_AAD camellia_gcm_encrypt_aad

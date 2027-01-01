@@ -2,10 +2,12 @@
  * The ARIA registry entries. ARIA is off by default, so a build without it has the
  * implementation compiled into this test.
  */
+#include "catch.h"
 #include "../../../../../modules/cipher/aria/module.c"
 #include "registry.h"
 
-#ifndef CONFIG_CRYPTO_CIPHER_ARIA
+#if !defined(CONFIG_CRYPTO_CIPHER_ARIA) && \
+    !defined(CONFIG_CRYPTO_CIPHER_ARIA_DYN)
 #include "../../../../../modules/cipher/aria/aria.c"
 #include "../../../../../modules/cipher/aria/gcm-backend.h"
 #define GCM_ENCRYPT_AAD aria_gcm_encrypt_aad

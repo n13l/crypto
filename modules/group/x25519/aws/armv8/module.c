@@ -5,7 +5,6 @@
  * alongside.
  */
 
-#define __CRYPTO_GROUP_MODULE__
 #define X25519_DESC    "X25519 (aws-lc s2n-bignum, ARMv8)"
 #define X25519_INIT_FN group_x25519_aws_armv8_init
 #include "../x25519-aws.h"

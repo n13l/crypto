@@ -1,64 +1,18 @@
 /*
- * TLS supported-groups registry. Backend-independent storage and lookup for
- * the group subsystem, mirroring the cipher/digest registries. Compiled once
- * per subsystem build (gated on CONFIG_CRYPTO_GROUP) regardless of which
- * backend registers into it.
+ * The registry of the TLS supported groups: <crypto/module.h>, ../registry.h.
+ *
+ * Unlike the other families this one is in every build that has a group, and
+ * the groups are reached through it also when they are built in. An entry
+ * that only identifies its group - a name and the sizes of its key_share, for
+ * the dissector - has no derive, and is never the answer while one that can
+ * compute is registered, whichever came first.
  */
-
 #include <hpc/compiler.h>
 #include <crypto/ecc.h>
+#include <modules/registry.h>
 
-/* The negotiable group set is small (a couple dozen code points at most), so
- * a flat table with linear lookup keeps the sparse IANA ids cheap. */
-#define CRYPTO_GROUP_MAX 64
-
-static struct group_algorithm *groups[CRYPTO_GROUP_MAX];
-static unsigned int groups_count;
-
-void
-crypto_group_register(struct group_algorithm *alg)
-{
-	unsigned int i;
-
-	if (unlikely(!alg))
-		return;
-
-	/* One entry per code point. An entry that can compute is never
-	 * displaced by an identification-only one, whichever constructor or
-	 * module load ran first; otherwise the later registration wins. */
-	for (i = 0; i < groups_count; i++) {
-		if (groups[i]->id == alg->id) {
-			if (alg->derive || !groups[i]->derive)
-				groups[i] = alg;
-			return;
-		}
-	}
-	if (likely(groups_count < CRYPTO_GROUP_MAX))
-		groups[groups_count++] = alg;
-}
-
-struct group_algorithm *
-crypto_group_by_id(unsigned int id)
-{
-	unsigned int i;
-
-	for (i = 0; i < groups_count; i++)
-		if (groups[i]->id == id)
-			return groups[i];
-	return NULL;
-}
-
-void
-crypto_group_enum(fn_group_enum fn)
-{
-	unsigned int i;
-
-	if (unlikely(!fn))
-		return;
-	for (i = 0; i < groups_count; i++)
-		if (fn(groups[i]))
-			return;
-}
+CRYPTO_REGISTRY(group, struct group_algorithm, alg->id,
+                alg->priority + (alg->derive ? CRYPTO_RANK_COMPUTES : 0))
 
 const char *
 crypto_group_name(unsigned int id)

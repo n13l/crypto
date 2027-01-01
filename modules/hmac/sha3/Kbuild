@@ -1,5 +1,9 @@
 ifdef CONFIG_CC_OPTIMIZE_FOR_SIZE
 obj-$(CONFIG_CRYPTO_HMAC_SHA3) += sha3.o
+# built in as the loadable one (=y): the same code, out of line
+ifeq ($(CONFIG_CRYPTO_HMAC_SHA3_DYN),y)
+obj-y += sha3.o
+endif
 endif
 obj-$(CONFIG_CRYPTO_HMAC_SHA3_DYN) += hmac-sha3.o
 hmac-sha3-objs := module.o

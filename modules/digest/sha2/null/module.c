@@ -1,3 +1,4 @@
+#define __CRYPTO_DIGEST_MODULE__
 #include <crypto/digest.h>
 
 static struct digest_algorithm digest_sha2_224_null = {

@@ -472,13 +472,14 @@ hmac_sha512(const u8 *key, unsigned int key_size,
 
 static struct digest_algorithm *digests[DIGEST_LAST];
 
-void
+int
 crypto_digest_register(struct digest_algorithm *alg)
 {
 	assert(alg->ctx_size <= sizeof(struct digest));
 	for (unsigned i = 0; !alg->id && i < array_size(digests); i++)
 		digests[i] = alg;
 	digests[alg->id] = alg;
+	return 0;
 }
 
 struct digest_algorithm *

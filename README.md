@@ -43,33 +43,95 @@ embedded environments where every byte counts.
 
 ## Build Modes
 
-The Kconfig/Kbuild system supports two distinct build strategies that serve
-opposite ends of the flexibility and performance spectrum:
+An algorithm gets into a program in one of two ways, and Kconfig says which
+for each implementation: built in (`=y`) or as a loadable module (`=m`, with
+`CONFIG_MODULES=y`). The model is written down in
+[`crypto/module.h`](crypto/module.h).
 
-### Dynamic Modules (`CONFIG_MODULES=y`)
+### Built in
 
-When configured for dynamic module support, the library provides maximum
-modularity and flexibility:
+What is built in is the program's own code, and a caller names it:
 
-- Algorithm implementations are built as loadable shared objects (`.so`).
-- Selected algorithms can still be built statically and inlined into the
-  caller, retaining full optimization even when dynamic module support is
-  enabled.
-- Multiple implementations can coexist and be loaded at runtime.
+```c
+struct sha1 c;                          /* the family, by name */
+sha1_160_init(&c);
+sha1_160_update(&c, msg, len);
+sha1_160_final(&c, out);
 
-### Static Build (`CONFIG_MODULES` disabled)
+struct digest d;                        /* any digest of the build, by id */
+digest_init(&d, ALGORITHM_SHA2_256);
 
-When everything is built statically, there is no additional cost:
+x25519_keygen(priv, pub);               /* a group, by name */
+group_derive(GROUP_X25519, priv, peer, 32, secret);    /* or by code point */
+```
 
-- A single algorithm implementation is selected at configure time.
-- Hot paths dispatch without branches. (Whether an algorithm is constant-time
-  is a property of its implementation, see
-  [Constant Time](#constant-time).)
-- Algorithms can be inlined directly into the caller, eliminating function call
-  overhead entirely.
-- A minimal build may still use regular function calls, but when optimized for
-  speed the compiler is free to inline the full algorithm into the hot path,
-  removing all branches and indirection.
+- The call is bound where it is written: a direct call, or the body itself
+  when optimizing for speed. No pointer to a function is loaded or called.
+- By id it is a `switch` over the algorithms of the build, which a constant id
+  folds to the one case.
+- What is built over another algorithm calls it the same way: HMAC its
+  digest, a hybrid group its curve and its ML-KEM.
+- One implementation of an algorithm is built in. A second one that is `=y`
+  is a compile error that says so.
+
+With `CONFIG_MODULES` off this is the whole library, and nothing in it calls
+through a pointer but `crypto_group_enum()`, which calls the function it is
+given. `make check` disassembles the build to hold it to that
+(`tools/testing/selftests/units/static.c`).
+
+### Loaded
+
+A module is a shared object with nothing in it to name, so it describes what
+it has in a structure of function pointers (`struct digest_algorithm`,
+`struct hmac_algorithm`, `struct hkdf_algorithm`, `struct prf_algorithm`,
+`struct cipher_algorithm`, `struct group_algorithm`) and registers it. A
+caller asks the family's registry and calls through the answer:
+
+```c
+struct crypto_module *mod;
+int rc = crypto_module_load("/path/sha2-aws-armv8.so", &mod);
+
+struct digest_algorithm *sha = crypto_digest_get(ALGORITHM_SHA2_256);
+sha->hash(msg, len, out);
+crypto_digest_put(sha);
+
+rc = crypto_module_unload(mod);         /* -CRYPTO_E_BUSY while it is held */
+```
+
+- Every family has the same six calls: `crypto_<family>_register`,
+  `_unregister`, `_by_id`, `_get`, `_put` and `_enum`.
+- Several implementations of one algorithm can be registered at once. Each
+  has a priority (`CRYPTO_PRIORITY_GENERIC`, `_ASM`, `_CPU`); a lookup answers
+  the highest, and of two as high the one registered later.
+- A lookup takes no lock and never waits, also while another thread loads or
+  unloads.
+- A module built over another algorithm (an HMAC over its digest) registers
+  only if that algorithm is registered, and holds it: the digest's module is
+  not unloaded under it. Loading the HMAC first answers `-CRYPTO_E_EMPTY`.
+- A module written for one kind of CPU registers only on that kind, and
+  loading it elsewhere answers `-CRYPTO_E_EMPTY`.
+- `digest_init()`, `group_keygen()` and the other calls by id reach a loaded
+  algorithm too: what the build does not have is looked up in the registry.
+
+### Both at once
+
+What is built in registers as well, so a build can have a portable SHA-1 built
+in and load an accelerated one beside it:
+
+- `crypto_digest_by_id(ALGORITHM_SHA1_160)` answers the accelerated one while
+  it is loaded, and the built-in one again when it is unloaded. Everything
+  that dispatches follows: the HMAC, HKDF and PRF modules, and any caller that
+  asks the registry.
+- A call that named SHA-1 when the program was compiled stays the built-in
+  code. That is what built in means; a program that wants the choice made
+  while it runs asks the registry.
+- A context is finished by the implementation that began it, whatever is
+  loaded or unloaded meanwhile.
+
+`tools/testing/selftests/units/modules.c` loads every module of the build,
+checks each against known answers, and unloads them again: in order and out
+of it, held and not, before and after what they are built over, and beside a
+built-in implementation of the same algorithm.
 
 ## Freestanding Support
 

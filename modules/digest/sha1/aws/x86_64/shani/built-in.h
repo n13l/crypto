@@ -4,9 +4,11 @@
 #define __CRYPTO_ARCH_SHA1_H__
 #define __MODULES_DIGEST_SHA1_H__
 
-#ifndef HAVE_DIGEST_SHA1_BUILT_IN
-#define HAVE_DIGEST_SHA1_BUILT_IN 1
+/* one backend of a digest is built in: another is a loadable module */
+#ifdef HAVE_DIGEST_SHA1_BUILT_IN
+#error "SHA-1: one backend is built in (=y); the others are modules (=m)"
 #endif
+#define HAVE_DIGEST_SHA1_BUILT_IN 1
 
 #ifndef CONFIG_SILENT
 #define DIGEST_SHA1_IMPL_DESC "aws-lc, x86_64, SHA-NI"

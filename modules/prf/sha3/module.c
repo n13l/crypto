@@ -1,3 +1,4 @@
+#define __CRYPTO_DIGEST_MODULE__
 #define __CRYPTO_PRF_MODULE__
 #include <crypto/prf.h>
 #include <modules/digest/module.h>
@@ -34,6 +35,7 @@ static struct prf_algorithm _fn##_algorithm = { \
 	.name = _name, \
 	.desc = _desc, \
 	.id = _id, \
+	.priority = CRYPTO_PRIORITY_GENERIC, \
 	.derive = _fn, \
 }
 
@@ -46,10 +48,9 @@ PRF_SHA3_ALGORITHM(prf_sha3_384, PRF_SHA3_384, SHA3_384_DIGEST_SIZE,
 PRF_SHA3_ALGORITHM(prf_sha3_512, PRF_SHA3_512, SHA3_512_DIGEST_SIZE,
 		   "prf-sha3-512", "PRF-SHA3-512");
 
-static void __init__ prf_sha3_init(void)
-{
-	crypto_prf_register(&prf_sha3_224_algorithm);
-	crypto_prf_register(&prf_sha3_256_algorithm);
-	crypto_prf_register(&prf_sha3_384_algorithm);
-	crypto_prf_register(&prf_sha3_512_algorithm);
-}
+CRYPTO_MODULE_OVER_DIGEST(prf, prf_sha3,
+	{ &prf_sha3_224_algorithm, { ALGORITHM_SHA3_224 } },
+	{ &prf_sha3_256_algorithm, { ALGORITHM_SHA3_256 } },
+	{ &prf_sha3_384_algorithm, { ALGORITHM_SHA3_384 } },
+	{ &prf_sha3_512_algorithm, { ALGORITHM_SHA3_512 } },
+);

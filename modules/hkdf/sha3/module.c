@@ -1,3 +1,4 @@
+#define __CRYPTO_DIGEST_MODULE__
 #define __CRYPTO_HKDF_MODULE__
 #include <crypto/hkdf.h>
 #include <modules/digest/module.h>
@@ -34,6 +35,7 @@ static struct hkdf_algorithm _fn##_algorithm = { \
 	.name = _name, \
 	.desc = _desc, \
 	.id = _id, \
+	.priority = CRYPTO_PRIORITY_GENERIC, \
 	.extract = _fn##_extract, \
 	.expand = _fn##_expand, \
 	.hkdf = _fn, \
@@ -48,10 +50,9 @@ HKDF_SHA3_ALGORITHM(hkdf_sha3_384, HKDF_SHA3_384, SHA3_384_DIGEST_SIZE,
 HKDF_SHA3_ALGORITHM(hkdf_sha3_512, HKDF_SHA3_512, SHA3_512_DIGEST_SIZE,
 		    "hkdf-sha3-512", "HKDF-SHA3-512");
 
-static void __init__ hkdf_sha3_init(void)
-{
-	crypto_hkdf_register(&hkdf_sha3_224_algorithm);
-	crypto_hkdf_register(&hkdf_sha3_256_algorithm);
-	crypto_hkdf_register(&hkdf_sha3_384_algorithm);
-	crypto_hkdf_register(&hkdf_sha3_512_algorithm);
-}
+CRYPTO_MODULE_OVER_DIGEST(hkdf, hkdf_sha3,
+	{ &hkdf_sha3_224_algorithm, { ALGORITHM_SHA3_224 } },
+	{ &hkdf_sha3_256_algorithm, { ALGORITHM_SHA3_256 } },
+	{ &hkdf_sha3_384_algorithm, { ALGORITHM_SHA3_384 } },
+	{ &hkdf_sha3_512_algorithm, { ALGORITHM_SHA3_512 } },
+);

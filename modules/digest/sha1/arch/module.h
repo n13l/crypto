@@ -9,6 +9,11 @@
 #ifndef __MODULES_DIGEST_SHA1_MODULE_H__
 #define __MODULES_DIGEST_SHA1_MODULE_H__
 
+/* assembly that picks as it runs, unless the backend says otherwise */
+#ifndef DIGEST_MODULE_PRIORITY
+#define DIGEST_MODULE_PRIORITY CRYPTO_PRIORITY_ASM
+#endif
+
 static void
 sha1_module_init(struct digest *d)
 {
@@ -56,6 +61,7 @@ static struct digest_algorithm sha1_algorithm = {
 	.name = "sha1-160",
 	.desc = "sha1-160 (" DIGEST_MODULE_DESC ")",
 	.id = ALGORITHM_SHA1_160,
+	.priority = DIGEST_MODULE_PRIORITY,
 	.init = sha1_module_init,
 	.update = sha1_module_update,
 	.digest = sha1_module_digest,
@@ -63,9 +69,11 @@ static struct digest_algorithm sha1_algorithm = {
 	.hash = sha1_module_hash,
 };
 
-static void __init__ digest_sha1_module_init(void)
-{
-	crypto_digest_register(&sha1_algorithm);
-}
+/* a backend for one kind of CPU says which: <crypto/module.h> */
+#ifndef DIGEST_MODULE_USABLE
+#define DIGEST_MODULE_USABLE() 1
+#endif
+
+CRYPTO_MODULE_IF(DIGEST_MODULE_USABLE(), digest, digest_sha1, &sha1_algorithm);
 
 #endif

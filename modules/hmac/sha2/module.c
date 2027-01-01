@@ -1,3 +1,4 @@
+#define __CRYPTO_DIGEST_MODULE__
 #define __CRYPTO_HMAC_MODULE__
 #include <crypto/hmac.h>
 #include "../module.h"
@@ -54,6 +55,7 @@ static struct hmac_algorithm hmac_sha224_algorithm = {
 	.name = "hmac-sha2-224",
 	.desc = "HMAC-SHA2-224",
 	.id = HMAC_SHA224,
+	.priority = CRYPTO_PRIORITY_GENERIC,
 	.init = hmac_sha224_algorithm_init,
 	.reinit = hmac_sha224_algorithm_reinit,
 	.update = hmac_sha224_algorithm_update,
@@ -70,6 +72,7 @@ static struct hmac_algorithm hmac_sha256_algorithm = {
 	.name = "hmac-sha2-256",
 	.desc = "HMAC-SHA2-256",
 	.id = HMAC_SHA256,
+	.priority = CRYPTO_PRIORITY_GENERIC,
 	.init = hmac_sha256_algorithm_init,
 	.reinit = hmac_sha256_algorithm_reinit,
 	.update = hmac_sha256_algorithm_update,
@@ -86,6 +89,7 @@ static struct hmac_algorithm hmac_sha384_algorithm = {
 	.name = "hmac-sha2-384",
 	.desc = "HMAC-SHA2-384",
 	.id = HMAC_SHA384,
+	.priority = CRYPTO_PRIORITY_GENERIC,
 	.init = hmac_sha384_algorithm_init,
 	.reinit = hmac_sha384_algorithm_reinit,
 	.update = hmac_sha384_algorithm_update,
@@ -102,6 +106,7 @@ static struct hmac_algorithm hmac_sha512_algorithm = {
 	.name = "hmac-sha2-512",
 	.desc = "HMAC-SHA2-512",
 	.id = HMAC_SHA512,
+	.priority = CRYPTO_PRIORITY_GENERIC,
 	.init = hmac_sha512_algorithm_init,
 	.reinit = hmac_sha512_algorithm_reinit,
 	.update = hmac_sha512_algorithm_update,
@@ -110,10 +115,9 @@ static struct hmac_algorithm hmac_sha512_algorithm = {
 	.vector = hmac_sha512_algorithm_vector,
 };
 
-static void __init__ hmac_sha2_init(void)
-{
-	crypto_hmac_register(&hmac_sha224_algorithm);
-	crypto_hmac_register(&hmac_sha256_algorithm);
-	crypto_hmac_register(&hmac_sha384_algorithm);
-	crypto_hmac_register(&hmac_sha512_algorithm);
-}
+CRYPTO_MODULE_OVER_DIGEST(hmac, hmac_sha2,
+	{ &hmac_sha224_algorithm, { ALGORITHM_SHA2_224 } },
+	{ &hmac_sha256_algorithm, { ALGORITHM_SHA2_256 } },
+	{ &hmac_sha384_algorithm, { ALGORITHM_SHA2_384 } },
+	{ &hmac_sha512_algorithm, { ALGORITHM_SHA2_512 } },
+);

@@ -2,14 +2,17 @@
  * The 3DES and RC4 registry entries. Both are off by default, so a build
  * without them has the implementation compiled into this test.
  */
+#include "catch.h"
 #include "../../../../../modules/cipher/des3/module.c"
 #include "../../../../../modules/cipher/rc4/module.c"
 #include "registry.h"
 
-#ifndef CONFIG_CRYPTO_CIPHER_DES3
+#if !defined(CONFIG_CRYPTO_CIPHER_DES3) && \
+    !defined(CONFIG_CRYPTO_CIPHER_DES3_DYN)
 #include "../../../../../modules/cipher/des3/des3.c"
 #endif
-#ifndef CONFIG_CRYPTO_CIPHER_RC4
+#if !defined(CONFIG_CRYPTO_CIPHER_RC4) && \
+    !defined(CONFIG_CRYPTO_CIPHER_RC4_DYN)
 #include "../../../../../modules/cipher/rc4/rc4.c"
 #endif
 

@@ -1,3 +1,4 @@
+#define __CRYPTO_DIGEST_MODULE__
 #define __CRYPTO_PRF_MODULE__
 #include <crypto/prf.h>
 #include <modules/digest/module.h>
@@ -20,10 +21,10 @@ static struct prf_algorithm prf_sha1_algorithm = {
 	.name = "prf-sha1",
 	.desc = "PRF-SHA1-160",
 	.id = PRF_SHA1,
+	.priority = CRYPTO_PRIORITY_GENERIC,
 	.derive = prf_sha1,
 };
 
-static void __init__ prf_sha1_init(void)
-{
-	crypto_prf_register(&prf_sha1_algorithm);
-}
+CRYPTO_MODULE_OVER_DIGEST(prf, prf_sha1,
+	{ &prf_sha1_algorithm, { ALGORITHM_SHA1_160 } },
+);

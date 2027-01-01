@@ -18,6 +18,7 @@
 #include <crypto/ecc.h>
 #include <string.h>
 #include "../../pcurve.h"
+#include "../../module.h"
 
 #define P256_LIMBS  4
 #define P256_FELEM  32           /* field element bytes            */
@@ -55,7 +56,7 @@ static const u8 p256_base[64] = {
 	0x2b,0xce,0x33,0x57,0x6b,0x31,0x5e,0xce,0xcb,0xb6,0x40,0x68,0x37,0xbf,0x51,0xf5 };
 
 static int
-secp256r1_derive(const struct group_algorithm *g, const u8 *priv,
+secp256r1_aws_derive(const struct group_algorithm *g, const u8 *priv,
                  const u8 *peer, unsigned int peer_len, u8 *ss)
 {
 	u64 scalar[P256_LIMBS], point[8], res[8];
@@ -81,7 +82,7 @@ secp256r1_derive(const struct group_algorithm *g, const u8 *priv,
 }
 
 static int
-secp256r1_keygen(const struct group_algorithm *g, u8 *priv, u8 *pub)
+secp256r1_aws_keygen(const struct group_algorithm *g, u8 *priv, u8 *pub)
 {
 	u64 scalar[P256_LIMBS], base[8], res[8];
 
@@ -115,13 +116,13 @@ static struct group_algorithm secp256r1_algorithm = {
 	.tls13              = 1,
 	.name               = "secp256r1",
 	.desc               = SECP256R1_DESC,
-	.keygen             = secp256r1_keygen,
-	.derive             = secp256r1_derive,
+	.keygen             = secp256r1_aws_keygen,
+	.derive             = secp256r1_aws_derive,
+	.priority           = CRYPTO_PRIORITY_ASM,
 };
 
-static void __init__ SECP256R1_INIT_FN(void)
-{
-	crypto_group_register(&secp256r1_algorithm);
-}
+CRYPTO_MODULE(group, group_secp256r1, &secp256r1_algorithm);
+GROUP_BUILT_IN(secp256r1, &secp256r1_algorithm, secp256r1_aws_keygen,
+               secp256r1_aws_derive)
 
 #endif

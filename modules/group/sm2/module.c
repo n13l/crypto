@@ -44,10 +44,10 @@
  * key agreement cross-checked against OpenSSL.
  */
 
-#define __CRYPTO_GROUP_MODULE__
 #include <crypto/ecc.h>
 #include <string.h>
 #include "../pcurve.h"
+#include "../module.h"
 
 #define SM2_LIMBS  4
 #define SM2_FELEM  32
@@ -535,7 +535,7 @@ pt_load(struct pt *p, const u8 *enc, unsigned int len)
 /* --- the registry entry --------------------------------------------------- */
 
 static int
-sm2_derive(const struct group_algorithm *g, const u8 *priv,
+sm2_generic_derive(const struct group_algorithm *g, const u8 *priv,
            const u8 *peer, unsigned int peer_len, u8 *ss)
 {
 	struct pt p, r;
@@ -558,7 +558,7 @@ sm2_derive(const struct group_algorithm *g, const u8 *priv,
 }
 
 static int
-sm2_keygen(const struct group_algorithm *g, u8 *priv, u8 *pub)
+sm2_generic_keygen(const struct group_algorithm *g, u8 *priv, u8 *pub)
 {
 	struct pt base, r;
 	fe k;
@@ -592,12 +592,15 @@ static struct group_algorithm sm2_algorithm = {
 	.tls13              = 1,
 	.name               = "curveSM2",
 	.desc               = "curveSM2 (GB/T 32918) ECDHE (generic C)",
-	.keygen             = sm2_keygen,
-	.derive             = sm2_derive,
+	.keygen             = sm2_generic_keygen,
+	.derive             = sm2_generic_derive,
+	.priority           = CRYPTO_PRIORITY_GENERIC,
 };
 
-static void __init__ group_sm2_init(void)
+static void __init__priority__(CRYPTO_MODULE_SETUP) group_sm2_setup(void)
 {
 	sm2_setup();
-	crypto_group_register(&sm2_algorithm);
 }
+
+CRYPTO_MODULE(group, group_sm2, &sm2_algorithm);
+GROUP_BUILT_IN(sm2, &sm2_algorithm, sm2_generic_keygen, sm2_generic_derive)

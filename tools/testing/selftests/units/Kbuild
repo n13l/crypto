@@ -59,6 +59,21 @@ cmockatest-y += test_unaligned
 test_unaligned-y := unaligned.o
 cmockatest-y += test_log
 test_log-y := log.o
+# The registry the families register with (<crypto/module.h>), on a family of
+# the test's own: the table is compiled into it, so it links no library and
+# runs in every configuration. It looks the table up from threads while
+# another writes it.
+cmockatest-y += test_registry
+test_registry-y := registry.o
+CMOCKA_LIBS_test_registry = -lpthread
+# What is built in is called where it is named, through no pointer: the test
+# uses the public headers as a caller does and units.bats disassembles it, so
+# it is compiled the way that makes the disassembly say it - a switch as
+# compares and branches, and no call turned into a jump.
+cmockatest-y += test_static
+test_static-y := static.o
+CMOCKA_LIBS_test_static = $(CRYPTO_MODULES)/built-in.o
+$(obj)/static.o: CMOCKA_CFLAGS += -fno-jump-tables -fno-optimize-sibling-calls
 # base16, base64 and the CRCs, which no option builds
 cmockatest-y += test_encoding
 test_encoding-y := transform/encoding.o
@@ -106,15 +121,14 @@ endif
 CMOCKA_LIBS_test_json = $(CRYPTO_MODULES)/built-in.o
 endif
 
-# The loadable modules ("make modules"), opened as a host program would. The
-# test is that host: what the modules import is exported from it.
+# The loadable modules ("make modules"), loaded and unloaded as a host program
+# would. The test is that host: it links the library, and what the modules
+# import - the registries they register with, ML-KEM for the hybrid groups -
+# is exported from it.
 ifdef CONFIG_MODULES
 cmockatest-y += test_modules
 test_modules-y := modules.o
-# ML-KEM is base library and not a module: the host links it for the hybrid
-# groups' module to import, as any host linking the library would.
-CMOCKA_LIBS_test_modules = -rdynamic -ldl \
-	$(if $(CONFIG_CRYPTO_KEM_MLKEM),$(CRYPTO_MODULES)/kem/built-in.o)
+CMOCKA_LIBS_test_modules = -rdynamic -ldl $(CRYPTO_MODULES)/built-in.o
 endif
 
 ifndef CONFIG_MODULES

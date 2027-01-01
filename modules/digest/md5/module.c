@@ -1,5 +1,6 @@
 #define __CRYPTO_DIGEST_MD5_H__
 #include "decl.h"
+#define __CRYPTO_DIGEST_MODULE__
 #include <crypto/digest.h>
 
 #define MD5_SCOPE static
@@ -43,6 +44,7 @@ static struct digest_algorithm md5_algorithm = {
 	.name = "md5",
 	.desc = "md5 (" DIGEST_MODULE_DESC ")",
 	.id = ALGORITHM_MD5,
+	.priority = CRYPTO_PRIORITY_GENERIC,
 	.init = md5_module_init,
 	.update = md5_module_update,
 	.digest = md5_module_digest,
@@ -50,7 +52,4 @@ static struct digest_algorithm md5_algorithm = {
 	.hash = md5_hash,
 };
 
-static void __init__ digest_md5_init(void)
-{
-	crypto_digest_register(&md5_algorithm);
-}
+CRYPTO_MODULE(digest, digest_md5, &md5_algorithm);

@@ -4,6 +4,11 @@
 #include <crypto/cipher/aria.h>
 #include "../registry.h"
 
+/* the canonical glue is compiled against each backend, which says what it is */
+#ifndef CIPHER_MODULE_PRIORITY
+#define CIPHER_MODULE_PRIORITY CRYPTO_PRIORITY_GENERIC
+#endif
+
 /*
  * The registry entries for the loadable-module build: ARIA in CBC and GCM
  * at the two key widths TLS names.
@@ -32,6 +37,7 @@ static struct cipher_algorithm aria128_cbc_algorithm = {
 	.mode = M_CBC,
 	.type = C_TYPE_BLOCK,
 	.dialect = C_DIALECT_NONE,
+	.priority = CIPHER_MODULE_PRIORITY,
 	.ctx_size = sizeof(struct aria128_cbc_entry_state),
 	.key_size = ARIA128_KEYLEN,
 	.block_size = ARIA_BLOCKLEN,
@@ -52,6 +58,7 @@ static struct cipher_algorithm aria256_cbc_algorithm = {
 	.mode = M_CBC,
 	.type = C_TYPE_BLOCK,
 	.dialect = C_DIALECT_NONE,
+	.priority = CIPHER_MODULE_PRIORITY,
 	.ctx_size = sizeof(struct aria256_cbc_entry_state),
 	.key_size = ARIA256_KEYLEN,
 	.block_size = ARIA_BLOCKLEN,
@@ -72,6 +79,7 @@ static struct cipher_algorithm aria128_gcm_algorithm = {
 	.mode = M_GCM,
 	.type = C_TYPE_AEAD,
 	.dialect = C_DIALECT_NONE,
+	.priority = CIPHER_MODULE_PRIORITY,
 	.ctx_size = sizeof(struct cipher_aead_state),
 	.key_size = ARIA128_KEYLEN,
 	.block_size = ARIA_BLOCKLEN,
@@ -91,6 +99,7 @@ static struct cipher_algorithm aria256_gcm_algorithm = {
 	.mode = M_GCM,
 	.type = C_TYPE_AEAD,
 	.dialect = C_DIALECT_NONE,
+	.priority = CIPHER_MODULE_PRIORITY,
 	.ctx_size = sizeof(struct cipher_aead_state),
 	.key_size = ARIA256_KEYLEN,
 	.block_size = ARIA_BLOCKLEN,
@@ -103,10 +112,8 @@ static struct cipher_algorithm aria256_gcm_algorithm = {
 	.encrypt = aria_gcm_entry_encrypt,
 };
 
-static void __init__ cipher_aria_init(void)
-{
-	crypto_cipher_register(&aria128_cbc_algorithm);
-	crypto_cipher_register(&aria256_cbc_algorithm);
-	crypto_cipher_register(&aria128_gcm_algorithm);
-	crypto_cipher_register(&aria256_gcm_algorithm);
-}
+CRYPTO_MODULE(cipher, cipher_aria,
+              &aria128_cbc_algorithm,
+              &aria256_cbc_algorithm,
+              &aria128_gcm_algorithm,
+              &aria256_gcm_algorithm);

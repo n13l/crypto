@@ -1,7 +1,11 @@
 /*
- * The loadable modules, opened the way a host program opens them. This test is
- * the host: it exports the registration calls the modules import, loads each
- * one it finds in the build tree and checks every entry the module registers.
+ * The loadable modules, loaded the way a host program loads them. This test
+ * is the host: it links the library, whose registries the modules register
+ * with (<crypto/module.h>), loads each module it finds in the build tree and
+ * checks every entry the module registers. Then it takes them out again: what
+ * unloading withdraws and what it refuses, what a lookup answers when a
+ * built-in implementation and a loaded one are both there, and what is left
+ * of a module when it is gone.
  *
  * An entry is held to a known answer, and where several backends offer the
  * same algorithm, to each other at every length: the first one seen sets the
@@ -23,7 +27,9 @@
 #include <crypto/ecc.h>
 #include <crypto/hkdf.h>
 #include <crypto/hmac.h>
+#include <crypto/module.h>
 #include <crypto/prf.h>
+#include <modules/registry.h>
 
 #if defined(__x86_64__) || defined(__i386__)
 #include <cpuid.h>
@@ -224,56 +230,83 @@ static const struct {
 
 /* ---- the host's side --------------------------------------------------- */
 
-#define REGISTRY(_type) \
-static struct _type##_algorithm *_type##s[64]; \
+/*
+ * Every implementation a family has registered, built in and loaded, as the
+ * registry enumerates it. The known-answer tests go over these.
+ */
+#define REGISTERED(_type) \
+static struct _type##_algorithm *_type##s[CRYPTO_REGISTRY_SLOTS]; \
 static unsigned int nr_##_type; \
 \
-void \
-crypto_##_type##_register(struct _type##_algorithm *a) \
+static int \
+collect_##_type(struct _type##_algorithm *a) \
 { \
 	assert_true(nr_##_type < NR(_type##s)); \
 	_type##s[nr_##_type++] = a; \
+	return 0; \
+} \
+\
+static unsigned int \
+registered_##_type##s(void) \
+{ \
+	nr_##_type = 0; \
+	crypto_##_type##_enum(collect_##_type); \
+	return nr_##_type; \
 }
 
-REGISTRY(digest)
-REGISTRY(hmac)
-REGISTRY(hkdf)
-REGISTRY(prf)
-REGISTRY(group)
+REGISTERED(digest)
+REGISTERED(hmac)
+REGISTERED(hkdf)
+REGISTERED(prf)
+REGISTERED(group)
+REGISTERED(cipher)
 
-/* which of the backends of a digest the key derivations are given */
-static unsigned int backend;
-
-struct digest_algorithm *
-crypto_digest_by_id(unsigned int id)
+static unsigned int
+registered_all(void)
 {
-	struct digest_algorithm *found = NULL;
-	unsigned int i, n = 0;
-
-	for (i = 0; i < nr_digest; i++)
-		if (digests[i]->id == id && (!found || n <= backend)) {
-			found = digests[i];
-			n++;
-		}
-	return found;
+	return registered_digests() + registered_hmacs() + registered_hkdfs() +
+	       registered_prfs() + registered_groups() + registered_ciphers();
 }
 
-/* what the hybrid groups compose their curve from: the first that computes */
-struct group_algorithm *
-crypto_group_by_id(unsigned int id)
-{
-	unsigned int i;
+/*
+ * Which implementation of a digest the key derivations run over: they ask
+ * the registry for the best, so the one under test is made that, by a copy
+ * of its entry that outranks every real one.
+ */
+static struct digest_algorithm preferred;
 
-	for (i = 0; i < nr_group; i++)
-		if (groups[i]->id == id && groups[i]->derive)
-			return groups[i];
-	return NULL;
+static int
+prefer(struct digest_algorithm *a)
+{
+	if (!a->init)
+		return 0;	/* names its digest and computes nothing */
+	preferred = *a;
+	preferred.priority = CRYPTO_PRIORITY_CPU + 1000;
+	assert_int_equal(crypto_digest_register(&preferred), 0);
+	assert_ptr_equal(crypto_digest_by_id(a->id), &preferred);
+	return 1;
+}
+
+static void
+prefer_none(int preferring)
+{
+	if (preferring)
+		assert_int_equal(crypto_digest_unregister(&preferred), 0);
 }
 
 /* ---- loading ----------------------------------------------------------- */
 
-static char paths[128][1024];
-static unsigned int nr_paths;
+static struct {
+	char path[1024];
+	struct crypto_module *mod;
+	unsigned int order;	/* of loading, from 1 */
+	unsigned int algorithms;
+} modules[128];
+static unsigned int nr_modules, nr_loaded;
+/* modules this build has nothing to load under: an HMAC of no digest */
+static unsigned int nr_without;
+/* what was registered before anything was loaded: the built-in ones */
+static unsigned int built_in;
 
 static int
 collect_path(const char *path, const struct stat *st, int type, struct FTW *ftw)
@@ -281,10 +314,10 @@ collect_path(const char *path, const struct stat *st, int type, struct FTW *ftw)
 	size_t len = strlen(path);
 
 	(void)st; (void)ftw;
-	if (type == FTW_F && len > 3 && len < sizeof(paths[0]) &&
+	if (type == FTW_F && len > 3 && len < sizeof(modules[0].path) &&
 	    !strcmp(path + len - 3, ".so")) {
-		assert_true(nr_paths < NR(paths));
-		strcpy(paths[nr_paths++], path);
+		assert_true(nr_modules < NR(modules));
+		strcpy(modules[nr_modules++].path, path);
 	}
 	return 0;
 }
@@ -296,13 +329,17 @@ runs_here(const char *path)
 	if (strstr(path, "-null"))
 		return 0;	/* computes nothing, by design */
 #if defined(__x86_64__) || defined(__i386__)
+	/* as modules/digest/x86-cpu.h has it, asked of the compiler instead */
 	if (strstr(path, "-shani")) {
 		unsigned int a, b = 0, c, d;
 
-		return __get_cpuid_count(7, 0, &a, &b, &c, &d) && (b >> 29 & 1);
+		return __builtin_cpu_supports("ssse3") &&
+		       __builtin_cpu_supports("sse4.1") &&
+		       __get_cpuid_count(7, 0, &a, &b, &c, &d) && (b >> 29 & 1);
 	}
 	if (strstr(path, "-avx2"))
 		return __builtin_cpu_supports("avx2") &&
+		       __builtin_cpu_supports("bmi") &&
 		       __builtin_cpu_supports("bmi2");
 	if (strstr(path, "-avx"))
 		return __builtin_cpu_supports("avx");
@@ -310,10 +347,26 @@ runs_here(const char *path)
 	return 1;
 }
 
+static const char *
+base(const char *path)
+{
+	return strrchr(path, '/') + 1;
+}
+
+static int
+mapped(const char *path)
+{
+	void *h = dlopen(path, RTLD_NOW | RTLD_NOLOAD);
+
+	if (h)
+		dlclose(h);
+	return h != NULL;
+}
+
 static void check_ciphers(const char *path);
 
 static int
-load_all(void **state)
+find_modules(void **state)
 {
 	char root[1024];
 	ssize_t n;
@@ -337,35 +390,120 @@ load_all(void **state)
 	}
 	strcat(root, "/modules");
 	nftw(root, collect_path, 16, FTW_PHYS);
+	built_in = registered_all();
 	return 0;
+}
+
+/*
+ * Load what is not loaded, in as many passes as it takes: a module built
+ * over a digest registers nothing until its digest is there, and the tree is
+ * walked in no such order. Returns how many could not be loaded at all.
+ */
+static unsigned int
+load_all(void (*loaded)(const char *path))
+{
+	unsigned int i, progress, left;
+	int rc;
+
+	do {
+		progress = 0;
+		left = 0;
+		for (i = 0; i < nr_modules; i++) {
+			if (modules[i].mod || !runs_here(modules[i].path))
+				continue;
+			rc = crypto_module_load(modules[i].path,
+			                        &modules[i].mod);
+			if (rc == -CRYPTO_E_EMPTY) {
+				/* offered nothing, and is not left mapped */
+				assert_null(modules[i].mod);
+				assert_false(mapped(modules[i].path));
+				left++;
+				continue;
+			}
+			if (rc)
+				fail_msg("%s: %d %s", modules[i].path, rc,
+				         rc == -CRYPTO_E_LOAD ? dlerror() : "");
+			assert_non_null(modules[i].mod);
+			modules[i].order = ++nr_loaded;
+			modules[i].algorithms =
+				crypto_module_algorithms(modules[i].mod);
+			assert_true(modules[i].algorithms > 0);
+			progress++;
+			if (loaded)
+				loaded(modules[i].path);
+		}
+	} while (progress);
+	return left;
+}
+
+/*
+ * Unload what is loaded, last loaded first: what is built over a digest was
+ * loaded after it and goes before it. Returns how many refused.
+ */
+static unsigned int
+unload_all(void)
+{
+	unsigned int i, order, busy = 0;
+
+	for (order = nr_loaded; order; order--)
+		for (i = 0; i < nr_modules; i++) {
+			if (!modules[i].mod || modules[i].order != order)
+				continue;
+			if (crypto_module_unload(modules[i].mod)) {
+				busy++;
+				continue;
+			}
+			modules[i].mod = NULL;
+			modules[i].order = 0;
+			/* gone: its code is not in the process any more */
+			assert_false(mapped(modules[i].path));
+		}
+	if (!busy)
+		nr_loaded = 0;
+	return busy;
 }
 
 static void
 test_load(void **state)
 {
-	unsigned int i, before;
+	unsigned int i, sum = 0;
 
 	(void)state;
-	if (!nr_paths) {
+	if (!nr_modules) {
 		if (getenv("CRYPTO_TEST_MODULES"))
 			fail_msg("no modules: run make modules");
 		skip();
 	}
-	for (i = 0; i < nr_paths; i++) {
-		if (!runs_here(paths[i])) {
-			print_message("not for this CPU: %s\n", paths[i]);
+	/*
+	 * Every one of them finds what it is built over, in some order. What
+	 * is left is what the build has no digest for at all, built in or as
+	 * a module: it loads when there is one, and not before.
+	 */
+	nr_without = load_all(check_ciphers);
+	for (i = 0; i < nr_modules; i++) {
+		if (!runs_here(modules[i].path)) {
+			print_message("not for this CPU: %s\n",
+			              modules[i].path);
 			continue;
 		}
-		before = nr_digest + nr_hmac + nr_hkdf + nr_prf + nr_group;
-		nr_registered = 0;
-		if (!dlopen(paths[i], RTLD_NOW | RTLD_LOCAL))
-			fail_msg("%s", dlerror());
-		/* a module that registers nothing is of no use to a host */
-		if (nr_digest + nr_hmac + nr_hkdf + nr_prf + nr_group +
-		    nr_registered == before)
-			fail_msg("%s registers nothing", paths[i]);
-		check_ciphers(paths[i]);
+		if (!modules[i].mod) {
+			assert_true(strstr(modules[i].path, "/modules/hmac/") ||
+			            strstr(modules[i].path, "/modules/hkdf/") ||
+			            strstr(modules[i].path, "/modules/prf/"));
+			print_message("no digest to load it over: %s\n",
+			              modules[i].path);
+			continue;
+		}
+		assert_true(mapped(modules[i].path));
+		sum += modules[i].algorithms;
 	}
+	/* and what is registered is theirs and the built-in ones, no more */
+	assert_int_equal(registered_all(), built_in + sum);
+	registered_digests();
+	registered_hmacs();
+	registered_hkdfs();
+	registered_prfs();
+	registered_groups();
 }
 
 /* ---- checks ------------------------------------------------------------ */
@@ -456,12 +594,15 @@ test_digests(void **state)
 static void
 test_hmacs(void **state)
 {
-	unsigned int i;
+	unsigned int i, backend;
+	int preferring;
 
 	(void)state;
 	if (!nr_hmac || !nr_digest)
 		skip();
-	for (backend = 0; backend < 4; backend++)
+	for (backend = 0; backend <= nr_digest; backend++) {
+	/* over each digest in turn, then over the registry's own choice */
+	preferring = backend < nr_digest && prefer(digests[backend]);
 	for (i = 0; i < nr_hmac; i++) {
 		struct hmac_algorithm *a = hmacs[i];
 		struct hmac_context c;
@@ -481,17 +622,21 @@ test_hmacs(void **state)
 		a->final(&c, got, len);
 		same(a->name, "in parts", got, want, len);
 	}
+	prefer_none(preferring);
+	}
 }
 
 static void
 test_hkdfs(void **state)
 {
-	unsigned int i;
+	unsigned int i, backend;
+	int preferring;
 
 	(void)state;
 	if (!nr_hkdf || !nr_digest)
 		skip();
-	for (backend = 0; backend < 4; backend++)
+	for (backend = 0; backend <= nr_digest; backend++) {
+	preferring = backend < nr_digest && prefer(digests[backend]);
 	for (i = 0; i < nr_hkdf; i++) {
 		struct hkdf_algorithm *a = hkdfs[i];
 		u8 want[80], got[80], prk[64];
@@ -507,18 +652,22 @@ test_hkdfs(void **state)
 		                           data + 70, 10), 0);
 		same(a->name, "in two steps", got, want, len);
 	}
+	prefer_none(preferring);
+	}
 }
 
 static void
 test_prfs(void **state)
 {
 	static struct prf_context c;
-	unsigned int i;
+	unsigned int i, backend;
+	int preferring;
 
 	(void)state;
 	if (!nr_prf || !nr_digest)
 		skip();
-	for (backend = 0; backend < 4; backend++)
+	for (backend = 0; backend <= nr_digest; backend++) {
+	preferring = backend < nr_digest && prefer(digests[backend]);
 	for (i = 0; i < nr_prf; i++) {
 		u8 want[80], got[80];
 		unsigned int len = wanted(want_prf, NR(want_prf), prfs[i]->id,
@@ -528,6 +677,8 @@ test_prfs(void **state)
 		prfs[i]->derive(&c, data, 48, data + 60, 13, data + 100, 64,
 		                got, len);
 		same(prfs[i]->name, prfs[i]->desc, got, want, len);
+	}
+	prefer_none(preferring);
 	}
 }
 
@@ -619,7 +770,7 @@ test_hybrids(void **state)
 
 /* the end of the output, which in every mode here hangs on all before it */
 static struct {
-	const char *name;
+	char name[48];		/* a copy: the module's own goes with it */
 	u8 tail[SWEEP][16];
 } cipher_ref[32];
 
@@ -630,12 +781,13 @@ sweep_cipher(struct cipher_algorithm *a)
 	unsigned int aead = a->type == C_TYPE_AEAD, step, len, n, r, fresh;
 	struct cipher c;
 
-	for (r = 0; cipher_ref[r].name; r++)
+	for (r = 0; cipher_ref[r].name[0]; r++)
 		if (!strcmp(cipher_ref[r].name, a->name))
 			break;
 	assert_true(r < NR(cipher_ref) - 1);
-	fresh = !cipher_ref[r].name;
-	cipher_ref[r].name = a->name;
+	fresh = !cipher_ref[r].name[0];
+	assert_true(strlen(a->name) < sizeof(cipher_ref[r].name));
+	strcpy(cipher_ref[r].name, a->name);
 
 	for (n = 0; n < SWEEP; n++)
 		in[n] = (u8)(n * 13 + 5);
@@ -666,14 +818,24 @@ sweep_cipher(struct cipher_algorithm *a)
 	}
 }
 
+/*
+ * The ciphers of the module that was just loaded: while nothing is unloaded
+ * the registry enumerates in the order of registering, so they are the ones
+ * past those seen before.
+ */
 static void
 check_ciphers(const char *path)
 {
+	static unsigned int seen;
 	unsigned int i;
 
+	nr_registered = 0;
+	for (i = seen; i < registered_ciphers(); i++)
+		registered[nr_registered++] = ciphers[i];
+	seen = nr_cipher;
 	if (!nr_registered)
 		return;
-	print_message("%s\n", strrchr(path, '/') + 1);
+	print_message("%s\n", base(path));
 	check_known_answers();
 	for (i = 0; i < nr_registered; i++) {
 		struct cipher_algorithm *a = registered[i];
@@ -687,6 +849,766 @@ check_ciphers(const char *path)
 	}
 }
 
+/* ---- coming and going -------------------------------------------------- */
+
+/* which module an implementation is from: -1 for what is built in */
+static int
+module_of(const void *alg)
+{
+	Dl_info info;
+	unsigned int i;
+
+	if (!dladdr(alg, &info) || !info.dli_fname)
+		return -1;
+	for (i = 0; i < nr_modules; i++)
+		if (!strcmp(info.dli_fname, modules[i].path))
+			return (int)i;
+	return -1;
+}
+
+static unsigned int
+mapped_modules(void)
+{
+	unsigned int i, n = 0;
+
+	for (i = 0; i < nr_modules; i++)
+		n += mapped(modules[i].path);
+	return n;
+}
+
+static void
+load(unsigned int i)
+{
+	int rc = crypto_module_load(modules[i].path, &modules[i].mod);
+
+	if (rc)
+		fail_msg("%s: %d", modules[i].path, rc);
+	modules[i].order = ++nr_loaded;
+	assert_int_equal(crypto_module_algorithms(modules[i].mod),
+	                 modules[i].algorithms);
+}
+
+static void
+unload(unsigned int i)
+{
+	int rc = crypto_module_unload(modules[i].mod);
+
+	if (rc)
+		fail_msg("%s: %d", modules[i].path, rc);
+	modules[i].mod = NULL;
+	modules[i].order = 0;
+	assert_false(mapped(modules[i].path));
+}
+
+/* the digest a module's name says it is, or is built over */
+static unsigned int
+digest_of(const char *path)
+{
+	const char *name = base(path);
+
+	if (strstr(name, "sha1"))
+		return ALGORITHM_SHA1_160;
+	if (strstr(name, "sha2"))
+		return ALGORITHM_SHA2_256;
+	if (strstr(name, "sha3"))
+		return ALGORITHM_SHA3_256;
+	if (strstr(name, "md5"))
+		return ALGORITHM_MD5;
+	if (strstr(name, "sm3"))
+		return ALGORITHM_SM3;
+	return 0;
+}
+
+/* a digest module, as against one built over a digest */
+static int
+is_digest(const char *path)
+{
+	return strstr(path, "/modules/digest/") && runs_here(path);
+}
+
+static int
+over_digest(const char *path)
+{
+	return (strstr(path, "/modules/hmac/") ||
+	        strstr(path, "/modules/hkdf/") ||
+	        strstr(path, "/modules/prf/")) && digest_of(path) &&
+	       !strstr(path, "tls1");
+}
+
+static void
+computes(struct digest_algorithm *a)
+{
+	u8 want[64], got[64];
+	unsigned int len = wanted(want_digest, NR(want_digest), a->id,
+	                          a->name, want);
+
+	a->hash(data, sizeof(data), got);
+	same(a->name, a->desc, got, want, len);
+}
+
+/* what the build itself has of a digest: what digest_init() is bound to */
+static int
+built_in_digest(unsigned int id)
+{
+	switch (id) {
+#ifdef HAVE_DIGEST_SHA1_BUILT_IN
+	case ALGORITHM_SHA1_160: return 1;
+#endif
+#ifdef HAVE_DIGEST_SHA2_BUILT_IN
+	case ALGORITHM_SHA2_224:
+	case ALGORITHM_SHA2_256:
+	case ALGORITHM_SHA2_384:
+	case ALGORITHM_SHA2_512: return 1;
+#endif
+#ifdef HAVE_DIGEST_SHA3_BUILT_IN
+	case ALGORITHM_SHA3_224:
+	case ALGORITHM_SHA3_256:
+	case ALGORITHM_SHA3_384:
+	case ALGORITHM_SHA3_512: return 1;
+#endif
+#ifdef HAVE_DIGEST_MD5_BUILT_IN
+	case ALGORITHM_MD5:      return 1;
+#endif
+#ifdef HAVE_DIGEST_SM3_BUILT_IN
+	case ALGORITHM_SM3:      return 1;
+#endif
+	default: return 0;
+	}
+}
+
+/* what the loader refuses, and that refusing leaves everything as it was */
+static void
+test_refused(void **state)
+{
+	struct crypto_module *m = (struct crypto_module *)state;
+	unsigned int i, before = registered_all();
+
+	if (!nr_loaded)
+		skip();
+	assert_int_equal(crypto_module_load(NULL, &m), -CRYPTO_E_INVALID);
+	assert_null(m);
+	assert_int_equal(crypto_module_load(modules[0].path, NULL),
+	                 -CRYPTO_E_INVALID);
+	m = (struct crypto_module *)state;
+	assert_int_equal(crypto_module_load("/nowhere/sha1-generic.so", &m),
+	                 -CRYPTO_E_LOAD);
+	assert_null(m);
+	assert_int_equal(crypto_module_unload(NULL), -CRYPTO_E_UNKNOWN);
+	assert_int_equal(crypto_module_algorithms(NULL), 0);
+
+	/*
+	 * A module for a CPU that this is not has nothing to register here,
+	 * and is told apart from one that does not load.
+	 */
+	for (i = 0; i < nr_modules; i++) {
+		if (runs_here(modules[i].path) ||
+		    strstr(modules[i].path, "-null"))
+			continue;
+		m = (struct crypto_module *)state;
+		assert_int_equal(crypto_module_load(modules[i].path, &m),
+		                 -CRYPTO_E_EMPTY);
+		assert_null(m);
+		assert_false(mapped(modules[i].path));
+	}
+
+	/* a module is loaded once: the second is told, and the first stays */
+	for (i = 0; i < nr_modules; i++) {
+		if (!modules[i].mod)
+			continue;
+		m = (struct crypto_module *)state;
+		assert_int_equal(crypto_module_load(modules[i].path, &m),
+		                 -CRYPTO_E_EXISTS);
+		assert_null(m);
+		assert_true(mapped(modules[i].path));
+		assert_int_equal(crypto_module_algorithms(modules[i].mod),
+		                 modules[i].algorithms);
+	}
+	assert_int_equal(registered_all(), before);
+}
+
+/*
+ * What is held is not unloaded, and being refused changes nothing: the
+ * module stays where it is, registered, and goes on computing. Once for
+ * every get there is a put, and then it goes.
+ */
+static void
+test_held(void **state)
+{
+	unsigned int i, n, tried = 0, before = registered_all();
+
+	(void)state;
+	registered_ciphers();
+	for (n = 0; n < nr_cipher; n++) {
+		struct cipher_algorithm *a = ciphers[n], *b, *c;
+		unsigned int index = a->index;
+		int at = module_of(a);
+
+		if (at < 0 || crypto_cipher_by_id(index) != a)
+			continue;
+		i = (unsigned int)at;
+		b = crypto_cipher_get(index);
+		c = crypto_cipher_get(index);
+		assert_ptr_equal(b, a);
+		assert_ptr_equal(c, a);
+		assert_int_equal(crypto_module_unload(modules[i].mod),
+		                 -CRYPTO_E_BUSY);
+		crypto_cipher_put(b);
+		assert_int_equal(crypto_module_unload(modules[i].mod),
+		                 -CRYPTO_E_BUSY);
+		assert_true(mapped(modules[i].path));
+		assert_int_equal(registered_all(), before);
+		assert_ptr_equal(crypto_cipher_by_id(index), a);
+		nr_registered = 0;
+		registered[nr_registered++] = a;
+		sweep_cipher(a);
+
+		crypto_cipher_put(c);
+		unload(i);
+		assert_int_equal(registered_all(),
+		                 before - modules[i].algorithms);
+		/* the next best of that cipher answers now, if there is one */
+		b = crypto_cipher_by_id(index);
+		if (b)
+			assert_int_not_equal(module_of(b), at);
+		/* a put too many, of what is gone: nothing to count */
+		crypto_cipher_put(c);
+		load(i);
+		assert_int_equal(registered_all(), before);
+		tried++;
+		/* loaded again it may be elsewhere: look again */
+		registered_ciphers();
+		n = 0;
+		if (tried == 4)
+			break;
+	}
+	if (!tried)
+		skip();
+}
+
+/*
+ * Everything out, last loaded first, and the program is as it was before
+ * anything was loaded: the built-in algorithms registered and no others,
+ * none of the modules' code mapped.
+ */
+static void
+test_unload(void **state)
+{
+	unsigned int id;
+
+	(void)state;
+	if (!nr_loaded)
+		skip();
+	assert_int_equal(unload_all(), 0);
+	assert_int_equal(registered_all(), built_in);
+	assert_int_equal(mapped_modules(), 0);
+	/* what is registered now is the program's own, and computes */
+	for (id = 1; id < ALGORITHM_DIGEST_LAST; id++) {
+		struct digest_algorithm *a = crypto_digest_by_id(id);
+		struct digest d;
+		u8 got[64];
+
+		if (a) {
+			assert_int_equal(module_of(a), -1);
+			if (a->init)
+				computes(a);
+		}
+		/* and with no module digest_init() has what is built in */
+		assert_int_equal(digest_available(id), a && a->init);
+		assert_int_equal(digest_init(&d, id), a && a->init ? 0 : -1);
+		if (!a || !a->init) {
+			assert_int_equal(digest_update(&d, data, 1), -1);
+			assert_int_equal(digest_final(&d, got), -1);
+		}
+	}
+}
+
+/*
+ * What is built over a digest waits for it. Without one it registers
+ * nothing, which the loader answers by not keeping it; with one it holds
+ * what it found, and that module is not unloaded under it.
+ */
+static void
+test_needs_digest(void **state)
+{
+	unsigned int i, k, id, tried = 0;
+
+	(void)state;
+	assert_int_equal(registered_all(), built_in);
+	for (i = 0; i < nr_modules; i++) {
+		struct crypto_module *m = (struct crypto_module *)state;
+		unsigned int first = nr_modules;
+
+		if (!over_digest(modules[i].path))
+			continue;
+		id = digest_of(modules[i].path);
+		if (crypto_digest_by_id(id))
+			continue;	/* built in: test_built_in_and_loaded */
+		for (k = 0; k < nr_modules; k++)
+			if (first == nr_modules && is_digest(modules[k].path) &&
+			    digest_of(modules[k].path) == id)
+				first = k;
+		if (first == nr_modules)
+			continue;
+
+		assert_int_equal(crypto_module_load(modules[i].path, &m),
+		                 -CRYPTO_E_EMPTY);
+		assert_null(m);
+		assert_false(mapped(modules[i].path));
+		assert_int_equal(registered_all(), built_in);
+
+		load(first);
+		load(i);
+		/* held by what is built over it */
+		assert_int_equal(crypto_module_unload(modules[first].mod),
+		                 -CRYPTO_E_BUSY);
+		assert_true(mapped(modules[first].path));
+		assert_non_null(crypto_digest_by_id(id));
+		unload(i);
+		unload(first);
+		assert_int_equal(registered_all(), built_in);
+		tried++;
+	}
+	if (!tried)
+		skip();
+}
+
+/*
+ * A digest that is built in, and a module of the same digest loaded beside
+ * it: the case <crypto/module.h> is written around.
+ *
+ * The registry answers with the better of the two, so whoever dispatches gets
+ * the module while it is loaded and the built-in one again when it is gone.
+ * digest_init() was bound to the built-in one when this test was compiled,
+ * and stays with it: it loads no pointer, and the context says so by not
+ * having been given a module.
+ */
+static void
+test_built_in_and_loaded(void **state)
+{
+	static struct digest_algorithm untouched;
+	unsigned int i, n, tried = 0;
+
+	(void)state;
+	assert_int_equal(registered_all(), built_in);
+	for (i = 0; i < nr_modules; i++) {
+		unsigned int id = digest_of(modules[i].path);
+		struct digest_algorithm *own, *best, *theirs = NULL;
+		struct digest d;
+		u8 want[64], got[64];
+		unsigned int len;
+
+		if (!is_digest(modules[i].path) || !id)
+			continue;
+		own = crypto_digest_by_id(id);
+		if (!own || !own->init)
+			continue;	/* no built-in one to be beside */
+		assert_int_equal(module_of(own), -1);
+		assert_true(built_in_digest(id));
+
+		load(i);
+		registered_digests();
+		for (n = 0; n < nr_digest; n++)
+			if (digests[n]->id == id &&
+			    module_of(digests[n]) == (int)i)
+				theirs = digests[n];
+		assert_non_null(theirs);
+		/* both are there, and both compute */
+		computes(own);
+		computes(theirs);
+		/* the better answers, and of two as good the one loaded */
+		best = crypto_digest_by_id(id);
+		assert_ptr_equal(best, theirs->priority >= own->priority ?
+		                       theirs : own);
+		print_message("%s: %s (%u) beside the built-in %s (%u): "
+		              "a lookup is answered with %s\n",
+		              base(modules[i].path), theirs->desc,
+		              theirs->priority, own->desc, own->priority,
+		              best == theirs ? "the module" : "the built-in");
+
+		/* digest_init() is the built-in code, whatever is loaded */
+		d.module = &untouched;
+		assert_int_equal(digest_init(&d, id), 0);
+		assert_ptr_equal(d.module, &untouched);
+		assert_int_equal(digest_update(&d, data, 333), 0);
+		assert_int_equal(digest_update(&d, data + 333,
+		                               sizeof(data) - 333), 0);
+		assert_int_equal(digest_final(&d, got), 0);
+		assert_ptr_equal(d.module, &untouched);
+		len = wanted(want_digest, NR(want_digest), id, own->name,
+		             want);
+		same(own->name, "digest_init()", got, want, len);
+
+		/* gone, and the built-in one is the answer again */
+		unload(i);
+		assert_ptr_equal(crypto_digest_by_id(id), own);
+		assert_int_equal(registered_all(), built_in);
+		tried++;
+	}
+	if (!tried)
+		skip();
+}
+
+/* the hybrid that is made with a curve, or 0 */
+static unsigned int
+hybrid_of(unsigned int curve)
+{
+	switch (curve) {
+	case GROUP_X25519:    return GROUP_X25519MLKEM768;
+	case GROUP_SECP256R1: return GROUP_SECP256R1MLKEM768;
+	case GROUP_SECP384R1: return GROUP_SECP384R1MLKEM1024;
+	default:              return 0;
+	}
+}
+
+/* one exchange, both sides by code point: 0 if they came to one secret */
+static int
+exchange(unsigned int id)
+{
+	static u8 priv[3216], pub[1665], share[1665];
+	const struct group_algorithm *g = crypto_group_by_id(id);
+	u8 ours[80], theirs[80];
+
+	if (!g || group_keygen(id, priv, pub) ||
+	    group_encaps(id, pub, g->public_key_size, share, theirs) ||
+	    group_derive(id, priv, share, crypto_group_response_size(g), ours))
+		return -1;
+	return memcmp(ours, theirs, g->shared_secret_size) ? 1 : 0;
+}
+
+/*
+ * The same of the groups. By its code point a group is the build's own where
+ * the build has it, whatever is loaded beside it, and what the registry has
+ * where it would have to be loaded: there while its module is, and gone with
+ * it. A hybrid that is built in over a curve that is not computes while the
+ * curve is loaded.
+ */
+static void
+test_groups_built_in_and_loaded(void **state)
+{
+	static u8 priv[GROUP_DH_PRIVATE_MAX], pub[200], share[200];
+	unsigned int i, n, tried = 0;
+	u8 ours[80], theirs[80];
+
+	(void)state;
+	assert_int_equal(registered_all(), built_in);
+	for (i = 0; i < nr_modules; i++) {
+		struct group_algorithm *g = NULL, *own, *hybrid;
+		unsigned int id, built, resp, len;
+
+		if (!strstr(modules[i].path, "/modules/group/") ||
+		    strstr(modules[i].path, "/hybrid/") ||
+		    !runs_here(modules[i].path))
+			continue;
+		load(i);
+		registered_groups();
+		for (n = 0; n < nr_group; n++)
+			if (module_of(groups[n]) == (int)i && groups[n]->keygen)
+				g = groups[n];
+		if (!g) {
+			unload(i);	/* the names of groups, and no curve */
+			continue;
+		}
+		id = g->id;
+		resp = crypto_group_response_size(g);
+		len = g->shared_secret_size;
+		built = group_built_in_dh(id);
+		own = NULL;
+		for (n = 0; n < nr_group; n++)
+			if (groups[n]->id == id && module_of(groups[n]) < 0 &&
+			    groups[n]->keygen)
+				own = groups[n];
+		assert_int_equal(built, own != NULL);
+		/* the better answers a lookup, and of two as good the loaded */
+		assert_ptr_equal(crypto_group_by_id(id),
+		                 !own || g->priority >= own->priority ?
+		                 g : own);
+		assert_true(group_available(id));
+		print_message("%s: %s (%u) %s\n", base(modules[i].path),
+		              g->desc, g->priority, built ?
+		              "beside the one that is built in" :
+		              "and none built in");
+
+		/* one side by code point, the other by the module: a secret */
+		assert_int_equal(group_keygen(id, priv, pub), 0);
+		assert_int_equal(crypto_group_encaps(g, pub, g->public_key_size,
+		                                     share, theirs), 0);
+		assert_int_equal(group_derive(id, priv, share, resp, ours), 0);
+		same(g->name, g->desc, ours, theirs, len);
+		assert_int_equal(exchange(id), 0);
+
+		/* a hybrid of the build, over this curve */
+		hybrid = crypto_group_by_id(hybrid_of(id));
+		if (hybrid && hybrid->keygen && module_of(hybrid) < 0) {
+			assert_true(group_available(hybrid->id));
+			assert_int_equal(exchange(hybrid->id), 0);
+		}
+
+		unload(i);
+		assert_int_equal(registered_all(), built_in);
+		/* gone: what is left is what the build has */
+		assert_ptr_equal(crypto_group_by_id(id) &&
+		                 crypto_group_by_id(id)->keygen ?
+		                 crypto_group_by_id(id) : NULL, own);
+		assert_int_equal(group_available(id), built);
+		assert_int_equal(exchange(id), built ? 0 : -1);
+		hybrid = crypto_group_by_id(hybrid_of(id));
+		if (hybrid && hybrid->keygen && module_of(hybrid) < 0) {
+			assert_int_equal(group_available(hybrid->id), built);
+			assert_int_equal(exchange(hybrid->id), built ? 0 : -1);
+		}
+		tried++;
+	}
+	if (!tried)
+		skip();
+}
+
+/*
+ * A digest that is not built in is reached through digest_init() all the
+ * same, by the registry, and a context stays with the implementation that
+ * began it: a better one that is loaded while it runs gets the next context
+ * and not this one, whose state it could not read.
+ */
+static void
+test_context(void **state)
+{
+	unsigned int id, i, n, tried = 0;
+
+	(void)state;
+	assert_int_equal(registered_all(), built_in);
+	for (id = 1; id < ALGORITHM_DIGEST_LAST; id++) {
+		struct digest_algorithm *first = NULL, *second, *found;
+		struct digest d, e;
+		u8 want[64], got[64];
+		unsigned int len, lo = nr_modules, hi = nr_modules;
+		unsigned int lo_priority = 0;
+
+		if (crypto_digest_by_id(id))
+			continue;
+		assert_false(built_in_digest(id));
+		assert_false(digest_available(id));
+
+		/* two modules of it, the second at least as good */
+		for (i = 0; i < nr_modules; i++) {
+			if (!is_digest(modules[i].path))
+				continue;
+			load(i);
+			found = crypto_digest_by_id(id);
+			if (found && !found->init)
+				found = NULL;
+			if (found && module_of(found) == (int)i) {
+				/* by value: the entry goes with its module */
+				if (lo == nr_modules ||
+				    found->priority < lo_priority) {
+					hi = lo;
+					lo = i;
+					lo_priority = found->priority;
+				} else if (hi == nr_modules) {
+					hi = i;
+				}
+			}
+			unload(i);
+			if (lo != nr_modules && hi != nr_modules &&
+			    hi != lo)
+				break;
+		}
+		if (lo == nr_modules)
+			continue;
+		len = wanted(want_digest, NR(want_digest), id, "digest", want);
+
+		load(lo);
+		first = crypto_digest_by_id(id);
+		assert_int_equal(module_of(first), (int)lo);
+		assert_true(digest_available(id));
+		assert_int_equal(digest_init(&d, id), 0);
+		assert_ptr_equal(d.module, first);
+		assert_int_equal(digest_update(&d, data, 333), 0);
+
+		if (hi != nr_modules) {
+			load(hi);
+			second = crypto_digest_by_id(id);
+			assert_int_equal(module_of(second), (int)hi);
+			/* the next context is the newcomer's */
+			assert_int_equal(digest_init(&e, id), 0);
+			assert_ptr_equal(e.module, second);
+			for (n = 0; n < sizeof(data); n += 100)
+				assert_int_equal(digest_update(&e, data + n,
+				                               100), 0);
+			assert_int_equal(digest_final(&e, got), 0);
+			same(second->name, second->desc, got, want, len);
+		}
+		/* and the one that was running runs on where it began */
+		assert_ptr_equal(d.module, first);
+		assert_int_equal(digest_update(&d, data + 333,
+		                               sizeof(data) - 333), 0);
+		assert_int_equal(digest_final(&d, got), 0);
+		same(first->name, first->desc, got, want, len);
+
+		if (hi != nr_modules)
+			unload(hi);
+		unload(lo);
+		assert_false(digest_available(id));
+		assert_int_equal(digest_init(&d, id), -1);
+		assert_null(d.module);
+		tried++;
+	}
+	assert_int_equal(registered_all(), built_in);
+	if (!tried)
+		skip();
+}
+
+static unsigned int began;
+
+static void
+begin(struct digest *d)
+{
+	(void)d;
+	began++;
+}
+
+/*
+ * An entry that names a digest and computes nothing (the null backends are
+ * such) is an answer of the registry and not a digest to begin: digest_init()
+ * refuses it, and does not call what is not there. Nor does it begin a digest
+ * whose state the context has no room for.
+ */
+static void
+test_names_only(void **state)
+{
+	static struct digest_algorithm names = { .name = "names it",
+	                                         .desc = "and computes nothing",
+	                                         .ctx_size = 8 };
+	static struct digest_algorithm wide = {
+		.name = "wide", .desc = "a state larger than a context",
+		.ctx_size = DIGEST_CTXT_SIZE_MAX + 1, .init = begin,
+	};
+	unsigned int id, tried = 0;
+	struct digest d;
+	u8 got[64];
+
+	(void)state;
+	assert_int_equal(registered_all(), built_in);
+	for (id = 1; id < ALGORITHM_DIGEST_LAST; id++) {
+		if (crypto_digest_by_id(id))
+			continue;
+		names.id = id;
+		assert_int_equal(crypto_digest_register(&names), 0);
+		assert_ptr_equal(crypto_digest_by_id(id), &names);
+		assert_false(digest_available(id));
+		assert_int_equal(digest_init(&d, id), -1);
+		assert_null(d.module);
+		assert_int_equal(digest_update(&d, data, 1), -1);
+		assert_int_equal(digest_final(&d, got), -1);
+		assert_int_equal(crypto_digest_unregister(&names), 0);
+
+		wide.id = id;
+		assert_int_equal(crypto_digest_register(&wide), 0);
+		assert_ptr_equal(crypto_digest_by_id(id), &wide);
+		assert_false(digest_available(id));
+		assert_int_equal(digest_init(&d, id), -1);
+		assert_null(d.module);
+		assert_int_equal(began, 0);
+		/* and one that fits is begun, by the same call */
+		wide.ctx_size = DIGEST_CTXT_SIZE_MAX;
+		assert_true(digest_available(id));
+		assert_int_equal(digest_init(&d, id), 0);
+		assert_ptr_equal(d.module, &wide);
+		assert_int_equal(began, 1);
+		began = 0;
+		wide.ctx_size = DIGEST_CTXT_SIZE_MAX + 1;
+		assert_int_equal(crypto_digest_unregister(&wide), 0);
+		tried++;
+	}
+	if (!tried)
+		skip();
+}
+
+/*
+ * A host that opens a module itself, with dlopen() and no loader: the module
+ * registers all the same, and when it is closed its own destructors withdraw
+ * what it registered, in time for the code to go.
+ */
+static void
+test_dlopen(void **state)
+{
+	unsigned int i, tried = 0;
+
+	(void)state;
+	assert_int_equal(registered_all(), built_in);
+	for (i = 0; i < nr_modules; i++) {
+		void *handle, *over = NULL;
+		unsigned int k, n;
+
+		if (!is_digest(modules[i].path) || !modules[i].algorithms)
+			continue;
+		handle = dlopen(modules[i].path, RTLD_NOW | RTLD_LOCAL);
+		assert_non_null(handle);
+		assert_int_equal(registered_all(),
+		                 built_in + modules[i].algorithms);
+		registered_digests();
+		for (n = 0; n < nr_digest; n++)
+			if (module_of(digests[n]) == (int)i && digests[n]->init)
+				computes(digests[n]);
+
+		/* and one that is built over it, closed before it */
+		for (k = 0; k < nr_modules && !over; k++) {
+			if (!over_digest(modules[k].path) ||
+			    digest_of(modules[k].path) !=
+			    digest_of(modules[i].path))
+				continue;
+			over = dlopen(modules[k].path, RTLD_NOW | RTLD_LOCAL);
+			assert_non_null(over);
+			assert_int_equal(registered_all(), built_in +
+			                 modules[i].algorithms +
+			                 modules[k].algorithms);
+			assert_int_equal(dlclose(over), 0);
+			assert_false(mapped(modules[k].path));
+		}
+		assert_int_equal(registered_all(),
+		                 built_in + modules[i].algorithms);
+
+		assert_int_equal(dlclose(handle), 0);
+		assert_false(mapped(modules[i].path));
+		assert_int_equal(registered_all(), built_in);
+		/* nothing of it is left to be found, and called */
+		registered_digests();
+		for (n = 0; n < nr_digest; n++)
+			assert_int_equal(module_of(digests[n]), -1);
+		tried++;
+	}
+	if (!tried)
+		skip();
+}
+
+/* in and out, over and over: nothing is left behind, and nothing is lost */
+static void
+test_cycles(void **state)
+{
+	unsigned int round, i, sum = 0;
+
+	(void)state;
+	if (!nr_modules)
+		skip();
+	for (i = 0; i < nr_modules; i++)
+		sum += modules[i].algorithms;
+	for (round = 0; round < 24; round++) {
+		assert_int_equal(registered_all(), built_in);
+		assert_int_equal(load_all(NULL), nr_without);
+		assert_int_equal(registered_all(), built_in + sum);
+		registered_digests();
+		for (i = 0; i < nr_digest; i++)
+			if (digests[i]->init)
+				computes(digests[i]);
+		assert_int_equal(unload_all(), 0);
+		assert_int_equal(mapped_modules(), 0);
+	}
+	assert_int_equal(registered_all(), built_in);
+	/*
+	 * Left loaded: what is still registered when the program ends is
+	 * withdrawn by the modules' destructors, with the registry there.
+	 */
+	assert_int_equal(load_all(NULL), nr_without);
+}
+
 int
 main(void)
 {
@@ -698,7 +1620,18 @@ main(void)
 		cmocka_unit_test(test_prfs),
 		cmocka_unit_test(test_groups),
 		cmocka_unit_test(test_hybrids),
+		cmocka_unit_test(test_refused),
+		cmocka_unit_test(test_held),
+		cmocka_unit_test(test_unload),
+		cmocka_unit_test(test_needs_digest),
+		cmocka_unit_test(test_built_in_and_loaded),
+		cmocka_unit_test(test_groups_built_in_and_loaded),
+		cmocka_unit_test(test_context),
+		cmocka_unit_test(test_names_only),
+		cmocka_unit_test(test_dlopen),
+		cmocka_unit_test(test_cycles),
 	};
 
-	return cmocka_run_group_tests_name("modules", tests, load_all, NULL);
+	return cmocka_run_group_tests_name("modules", tests, find_modules,
+	                                   NULL);
 }

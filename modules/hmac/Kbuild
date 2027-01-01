@@ -12,3 +12,7 @@ obj-$(CONFIG_CRYPTO_HMAC_MD5_DYN) += md5/
 
 obj-$(CONFIG_CRYPTO_HMAC_SM3) += sm3/
 obj-$(CONFIG_CRYPTO_HMAC_SM3_DYN) += sm3/
+
+# The registry of the family (<crypto/module.h>), where a module can be loaded
+# into it.
+obj-$(CONFIG_MODULES) += registry.o

@@ -1,5 +1,6 @@
 #define __CRYPTO_DIGEST_SM3_H__
 #include "decl.h"
+#define __CRYPTO_DIGEST_MODULE__
 #include <crypto/digest.h>
 
 #define SM3_SCOPE static
@@ -43,6 +44,7 @@ static struct digest_algorithm sm3_algorithm = {
 	.name = "sm3",
 	.desc = "sm3 (" DIGEST_MODULE_DESC ")",
 	.id = ALGORITHM_SM3,
+	.priority = CRYPTO_PRIORITY_GENERIC,
 	.init = sm3_module_init,
 	.update = sm3_module_update,
 	.digest = sm3_module_digest,
@@ -50,7 +52,4 @@ static struct digest_algorithm sm3_algorithm = {
 	.hash = sm3_hash,
 };
 
-static void __init__ digest_sm3_init(void)
-{
-	crypto_digest_register(&sm3_algorithm);
-}
+CRYPTO_MODULE(digest, digest_sm3, &sm3_algorithm);

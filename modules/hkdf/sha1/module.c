@@ -1,3 +1,4 @@
+#define __CRYPTO_DIGEST_MODULE__
 #define __CRYPTO_HKDF_MODULE__
 #include <crypto/hkdf.h>
 #include <modules/digest/module.h>
@@ -20,12 +21,12 @@ static struct hkdf_algorithm hkdf_sha1_160_algorithm = {
 	.name = "hkdf-sha1-160",
 	.desc = "HKDF-SHA1-160",
 	.id = HKDF_SHA1,
+	.priority = CRYPTO_PRIORITY_GENERIC,
 	.extract = hkdf_sha1_160_extract,
 	.expand = hkdf_sha1_160_expand,
 	.hkdf = hkdf_sha1_160,
 };
 
-static void __init__ hkdf_sha1_init(void)
-{
-	crypto_hkdf_register(&hkdf_sha1_160_algorithm);
-}
+CRYPTO_MODULE_OVER_DIGEST(hkdf, hkdf_sha1,
+	{ &hkdf_sha1_160_algorithm, { ALGORITHM_SHA1_160 } },
+);

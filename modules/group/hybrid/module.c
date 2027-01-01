@@ -4,9 +4,11 @@
  *
  * Each is an ML-KEM encapsulation and an ECDH exchange side by side, and the
  * shared secret is the concatenation of the two. The ML-KEM half is
- * <crypto/mlkem.h>; the ECDH half is whichever backend registered the curve,
- * looked up through the registry at the time of the call, so a hybrid computes
- * exactly when its curve does, with the curve's own implementation.
+ * <crypto/mlkem.h>, called by name. The ECDH half is the curve by its code
+ * point (group_keygen() and the others of <crypto/ecc.h>): the curve's own
+ * code where it is built in beside a built-in hybrid, and otherwise whichever
+ * backend registered it, looked up at the time of the call. So a hybrid
+ * computes exactly when its curve does.
  *
  * The order of the halves is that of the draft: X25519MLKEM768 puts ML-KEM
  * first in both key_shares and in the secret, the two NIST pairs put the curve
@@ -23,7 +25,6 @@
  * ECDH scalar (2432, 2432, 3216 bytes): the client keeps it between its keygen
  * and its derive, the server never has one (encaps).
  */
-#define __CRYPTO_GROUP_MODULE__
 #include <crypto/ecc.h>
 #include <crypto/mlkem.h>
 #include <crypto/cleanse.h>
@@ -35,40 +36,64 @@ struct hybrid {
 	unsigned int ec_priv, ec_pub, ec_ss;
 	unsigned int ek, dk, ct;	/* the ML-KEM sizes */
 	unsigned int kem_first;
-	int (*kem_keygen)(u8 *, u8 *, const u8 *);
-	int (*kem_encaps)(u8 *, u8 *, const u8 *, const u8 *);
-	int (*kem_decaps)(u8 *, const u8 *, const u8 *);
+	unsigned int level;		/* of ML-KEM: 768 or 1024 */
 };
 
-/* the curve, if it computes in this image and is the one the sizes assume */
-static const struct group_algorithm *
+/* ML-KEM is in the library the hybrids are in, or are loaded into */
+static inline int
+hybrid_kem_keygen(const struct hybrid *h, u8 *ek, u8 *dk, const u8 *seed)
+{
+	return h->level == 1024 ? ml_kem_1024_keygen(ek, dk, seed) :
+	                          ml_kem_768_keygen(ek, dk, seed);
+}
+
+static inline int
+hybrid_kem_encaps(const struct hybrid *h, u8 *ct, u8 *ss, const u8 *ek,
+                  const u8 *m)
+{
+	return h->level == 1024 ? ml_kem_1024_encaps(ct, ss, ek, m) :
+	                          ml_kem_768_encaps(ct, ss, ek, m);
+}
+
+static inline int
+hybrid_kem_decaps(const struct hybrid *h, u8 *ss, const u8 *ct, const u8 *dk)
+{
+	return h->level == 1024 ? ml_kem_1024_decaps(ss, ct, dk) :
+	                          ml_kem_768_decaps(ss, ct, dk);
+}
+
+/*
+ * Whether the curve computes here and is the one the sizes assume: its entry
+ * says so, built in or loaded. The curve itself is then called by its code
+ * point (group_keygen() and the others of <crypto/ecc.h>), which is the
+ * curve's own code where this and the curve are both built in, and the
+ * registry's answer where either is a module.
+ */
+static int
 hybrid_curve(const struct hybrid *h)
 {
 	const struct group_algorithm *ec = crypto_group_by_id(h->ec_id);
 
-	if (!ec || !ec->keygen || !ec->derive ||
-	    ec->private_key_size != h->ec_priv ||
-	    ec->public_key_size != h->ec_pub ||
-	    ec->shared_secret_size != h->ec_ss)
-		return NULL;
-	return ec;
+	return ec && ec->keygen && ec->derive &&
+	       ec->private_key_size == h->ec_priv &&
+	       ec->public_key_size == h->ec_pub &&
+	       ec->shared_secret_size == h->ec_ss;
 }
 
 static int
 hybrid_keygen(const struct group_algorithm *g, u8 *priv, u8 *pub)
 {
 	const struct hybrid *h = (const struct hybrid *)g;
-	const struct group_algorithm *ec = hybrid_curve(h);
 	u8 *ek = h->kem_first ? pub : pub + h->ec_pub;
 	u8 *ecp = h->kem_first ? pub + h->ek : pub;
 	u8 seed[ML_KEM_SEED_SIZE];
 	int rc = -1;
 
-	if (!ec)
+	if (!hybrid_curve(h))
 		return -1;
 	if (!group_random(seed, sizeof(seed)) &&
-	    !h->kem_keygen(ek, priv, seed) &&
-	    !ec->keygen(ec, priv + h->dk, ecp))
+	    !hybrid_kem_keygen(h, ek, priv, seed) &&
+	    !group_keygen(h->ec_id, priv + h->dk, ecp))
 		rc = 0;
 	crypto_cleanse(seed, sizeof(seed));
 	if (rc)
@@ -81,7 +106,6 @@ hybrid_encaps(const struct group_algorithm *g, const u8 *peer,
               unsigned int peer_len, u8 *share, u8 *ss)
 {
 	const struct hybrid *h = (const struct hybrid *)g;
-	const struct group_algorithm *ec = hybrid_curve(h);
 	const u8 *ek = h->kem_first ? peer : peer + h->ec_pub;
 	const u8 *ecp = h->kem_first ? peer + h->ek : peer;
 	u8 *ct = h->kem_first ? share : share + h->ec_pub;
@@ -91,11 +115,11 @@ hybrid_encaps(const struct group_algorithm *g, const u8 *peer,
 	u8 m[ML_KEM_ENCAPS_SEED_SIZE];
 	int rc = -1;
 
-	if (!ec || peer_len != g->public_key_size)
+	if (!hybrid_curve(h) || peer_len != g->public_key_size)
 		return -1;
 	if (!group_random(m, sizeof(m)) &&
-	    !h->kem_encaps(ct, k, ek, m) &&
-	    !crypto_group_encaps(ec, ecp, h->ec_pub, ecs, e))
+	    !hybrid_kem_encaps(h, ct, k, ek, m) &&
+	    !group_encaps(h->ec_id, ecp, h->ec_pub, ecs, e))
 		rc = 0;
 	crypto_cleanse(m, sizeof(m));
 	if (rc)
@@ -108,16 +132,15 @@ hybrid_derive(const struct group_algorithm *g, const u8 *priv,
               const u8 *peer, unsigned int peer_len, u8 *ss)
 {
 	const struct hybrid *h = (const struct hybrid *)g;
-	const struct group_algorithm *ec = hybrid_curve(h);
 	const u8 *ct = h->kem_first ? peer : peer + h->ec_pub;
 	const u8 *ecp = h->kem_first ? peer + h->ct : peer;
 	u8 *k = h->kem_first ? ss : ss + h->ec_ss;
 	u8 *e = h->kem_first ? ss + ML_KEM_SHARED_SECRET_SIZE : ss;
 
-	if (!ec || peer_len != g->response_size)
+	if (!hybrid_curve(h) || peer_len != g->response_size)
 		return -1;
-	if (h->kem_decaps(k, ct, priv) ||
-	    ec->derive(ec, priv + h->dk, ecp, h->ec_pub, e)) {
+	if (hybrid_kem_decaps(h, k, ct, priv) ||
+	    group_derive(h->ec_id, priv + h->dk, ecp, h->ec_pub, e)) {
 		crypto_cleanse(ss, g->shared_secret_size);
 		return -1;
 	}
@@ -139,15 +162,14 @@ hybrid_derive(const struct group_algorithm *g, const u8 *priv,
 		.keygen             = hybrid_keygen, \
 		.derive             = hybrid_derive, \
 		.encaps             = hybrid_encaps, \
+		.priority           = CRYPTO_PRIORITY_GENERIC, \
 	}, \
 	.ec_id = (curve), .ec_priv = (cpriv), .ec_pub = (cpub), .ec_ss = (css), \
 	.ek = ML_KEM_##lvl##_PUBLIC_KEY_SIZE, \
 	.dk = ML_KEM_##lvl##_PRIVATE_KEY_SIZE, \
 	.ct = ML_KEM_##lvl##_CIPHERTEXT_SIZE, \
 	.kem_first = (first), \
-	.kem_keygen = ml_kem_##lvl##_keygen, \
-	.kem_encaps = ml_kem_##lvl##_encaps, \
-	.kem_decaps = ml_kem_##lvl##_decaps, \
+	.level = (lvl), \
 }
 
 /*
@@ -166,27 +188,72 @@ hybrid_derive(const struct group_algorithm *g, const u8 *priv,
 #define HYBRID_P384 1
 #endif
 
-static struct hybrid hybrids[] = {
+enum {
 #ifdef HYBRID_X25519
+	HYBRID_AT_X25519MLKEM768,
+#endif
+#ifdef HYBRID_P256
+	HYBRID_AT_SECP256R1MLKEM768,
+#endif
+#ifdef HYBRID_P384
+	HYBRID_AT_SECP384R1MLKEM1024,
+#endif
+	HYBRIDS
+};
+
+static struct hybrid hybrids[HYBRIDS] = {
+#ifdef HYBRID_X25519
+	[HYBRID_AT_X25519MLKEM768] =
 	HYBRID(GROUP_X25519MLKEM768, "x25519mlkem768",
 	       "X25519 + ML-KEM-768 hybrid", GROUP_X25519, 32, 32, 32, 768, 1),
 #endif
 #ifdef HYBRID_P256
+	[HYBRID_AT_SECP256R1MLKEM768] =
 	HYBRID(GROUP_SECP256R1MLKEM768, "secp256r1mlkem768",
 	       "NIST P-256 + ML-KEM-768 hybrid", GROUP_SECP256R1, 32, 65, 32,
 	       768, 0),
 #endif
 #ifdef HYBRID_P384
+	[HYBRID_AT_SECP384R1MLKEM1024] =
 	HYBRID(GROUP_SECP384R1MLKEM1024, "secp384r1mlkem1024",
 	       "NIST P-384 + ML-KEM-1024 hybrid", GROUP_SECP384R1, 48, 97, 48,
 	       1024, 0),
 #endif
 };
 
-static void __init__ group_hybrid_init(void)
-{
-	unsigned int i;
+CRYPTO_MODULE_EACH(group, group_hybrid, HYBRIDS, &hybrids[i].alg);
 
-	for (i = 0; i < sizeof(hybrids) / sizeof(hybrids[0]); i++)
-		crypto_group_register(&hybrids[i].alg);
+/*
+ * Built in, each hybrid is also called where it is named (<crypto/ecc.h>,
+ * "built in"). A loadable module is reached through the entries above.
+ */
+#ifndef MODULE
+#define HYBRID_BUILT_IN(_name, _at) \
+int \
+_name##_keygen(u8 *priv, u8 *pub) \
+{ \
+	return hybrid_keygen(&hybrids[_at].alg, priv, pub); \
+} \
+\
+int \
+_name##_encaps(const u8 *peer, unsigned int peer_len, u8 *share, u8 *ss) \
+{ \
+	return hybrid_encaps(&hybrids[_at].alg, peer, peer_len, share, ss); \
+} \
+\
+int \
+_name##_derive(const u8 *priv, const u8 *peer, unsigned int peer_len, u8 *ss) \
+{ \
+	return hybrid_derive(&hybrids[_at].alg, priv, peer, peer_len, ss); \
 }
+
+#ifdef HYBRID_X25519
+HYBRID_BUILT_IN(x25519mlkem768, HYBRID_AT_X25519MLKEM768)
+#endif
+#ifdef HYBRID_P256
+HYBRID_BUILT_IN(secp256r1mlkem768, HYBRID_AT_SECP256R1MLKEM768)
+#endif
+#ifdef HYBRID_P384
+HYBRID_BUILT_IN(secp384r1mlkem1024, HYBRID_AT_SECP384R1MLKEM1024)
+#endif
+#endif

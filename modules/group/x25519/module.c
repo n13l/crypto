@@ -13,7 +13,6 @@
  * needed.
  */
 
-#define __CRYPTO_GROUP_MODULE__
 #include <crypto/ecc.h>
 #include <string.h>
 

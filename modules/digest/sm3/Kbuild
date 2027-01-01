@@ -1,5 +1,9 @@
 ifdef CONFIG_CC_OPTIMIZE_FOR_SIZE
 obj-$(CONFIG_CRYPTO_SM3) += sm3.o
+# built in as the loadable one (=y): the same code, out of line
+ifeq ($(CONFIG_CRYPTO_SM3_DYN),y)
+obj-y += sm3.o
+endif
 endif
 # named for the digest: Kbuild records loadable modules by base name alone, so of
 # two called module.o only one is ever linked

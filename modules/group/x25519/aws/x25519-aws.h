@@ -61,6 +61,7 @@ x25519_aws_keygen(const struct group_algorithm *g, u8 *priv, u8 *pub)
 
 #define X25519_KEYGEN x25519_aws_keygen
 #define X25519_DERIVE x25519_aws_derive
+#define X25519_PRIORITY CRYPTO_PRIORITY_ASM
 #include "../../x25519.h"
 
 #endif

@@ -1,3 +1,4 @@
+#define __CRYPTO_DIGEST_MODULE__
 #define __CRYPTO_HMAC_MODULE__
 #include <crypto/hmac.h>
 #include "../module.h"
@@ -23,6 +24,7 @@ static struct hmac_algorithm hmac_md5_algorithm = {
 	.name = "hmac-md5",
 	.desc = "HMAC-MD5",
 	.id = HMAC_MD5,
+	.priority = CRYPTO_PRIORITY_GENERIC,
 	.init = hmac_md5_algorithm_init,
 	.reinit = hmac_md5_algorithm_reinit,
 	.update = hmac_md5_algorithm_update,
@@ -31,7 +33,6 @@ static struct hmac_algorithm hmac_md5_algorithm = {
 	.vector = hmac_md5_algorithm_vector,
 };
 
-static void __init__ hmac_md5_module_init(void)
-{
-	crypto_hmac_register(&hmac_md5_algorithm);
-}
+CRYPTO_MODULE_OVER_DIGEST(hmac, hmac_md5,
+	{ &hmac_md5_algorithm, { ALGORITHM_MD5 } },
+);

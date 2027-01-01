@@ -20,6 +20,7 @@
 #include <crypto/ecc.h>
 #include <string.h>
 #include "../../pcurve.h"
+#include "../../module.h"
 
 #define P384_LIMBS  6
 #define P384_FELEM  48
@@ -120,7 +121,7 @@ p384_jac_to_affine(u8 *xa, u8 *ya, const u64 pj[18])
 }
 
 static int
-secp384r1_derive(const struct group_algorithm *g, const u8 *priv,
+secp384r1_aws_derive(const struct group_algorithm *g, const u8 *priv,
                  const u8 *peer, unsigned int peer_len, u8 *ss)
 {
 	u64 scalar[P384_LIMBS], x[P384_LIMBS], y[P384_LIMBS];
@@ -147,7 +148,7 @@ secp384r1_derive(const struct group_algorithm *g, const u8 *priv,
 }
 
 static int
-secp384r1_keygen(const struct group_algorithm *g, u8 *priv, u8 *pub)
+secp384r1_aws_keygen(const struct group_algorithm *g, u8 *priv, u8 *pub)
 {
 	u64 scalar[P384_LIMBS], pj[18], res[18];
 	int rc;
@@ -181,13 +182,13 @@ static struct group_algorithm secp384r1_algorithm = {
 	.tls13              = 1,
 	.name               = "secp384r1",
 	.desc               = SECP384R1_DESC,
-	.keygen             = secp384r1_keygen,
-	.derive             = secp384r1_derive,
+	.keygen             = secp384r1_aws_keygen,
+	.derive             = secp384r1_aws_derive,
+	.priority           = CRYPTO_PRIORITY_ASM,
 };
 
-static void __init__ SECP384R1_INIT_FN(void)
-{
-	crypto_group_register(&secp384r1_algorithm);
-}
+CRYPTO_MODULE(group, group_secp384r1, &secp384r1_algorithm);
+GROUP_BUILT_IN(secp384r1, &secp384r1_algorithm, secp384r1_aws_keygen,
+               secp384r1_aws_derive)
 
 #endif

@@ -22,9 +22,20 @@ setup_file() {
     export DIGEST_BIN="${DIGEST_BIN:-}"
 }
 
+# The configuration of the build a binary is from: the nearest .config above
+# it, which is the object tree's whichever tree was built ("make O=...").
+build_config() {
+    local dir
+    dir="$(dirname "${1:-/}")"
+    while [ "${dir}" != "/" ] && [ ! -f "${dir}/.config" ]; do
+        dir="$(dirname "${dir}")"
+    done
+    echo "${dir}/.config"
+}
+
 @test "digest: standalone sha3-256" {
     # loadable algorithms are not linked into the tool, so it has nothing to run
-    ! grep -qs '^CONFIG_MODULES=y' "${CRYPTO_ROOT}/obj/.config" || skip "CONFIG_MODULES=y"
+    ! grep -qs '^CONFIG_MODULES=y' "$(build_config "${DIGEST_BIN}")" || skip "CONFIG_MODULES=y"
     [ -n "${DIGEST_BIN}" ] || skip "digest binary not built (run: make test)"
     run "${DIGEST_BIN}"
     [ "${status}" -eq 0 ]

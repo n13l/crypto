@@ -6,3 +6,18 @@ obj-y += cipher/
 obj-y += kem/
 obj-y += group/
 obj-y += transform/
+
+# The registries (<crypto/module.h>): registry.o is the table under all of
+# them and each family's directory has its own registry.o over it. They are in
+# the library where something can register - every family in a build with
+# loadable modules, and the groups always, which are reached through their
+# registry also when they are built in.
+#
+# module.o loads and unloads over dlopen(), so it is in where there are modules
+# to load and a C library to load them with.
+crypto-registry-$(CONFIG_CRYPTO_GROUP) := y
+crypto-registry-$(CONFIG_MODULES) := y
+obj-$(crypto-registry-y) += registry.o
+ifdef CONFIG_MODULES
+obj-$(CONFIG_CC_CLIB) += module.o
+endif

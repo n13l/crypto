@@ -8,6 +8,10 @@
 # SHA-3 compiled no implementation of it and did not link.
 ifdef CONFIG_CC_OPTIMIZE_FOR_SIZE
 obj-$(CONFIG_CRYPTO_SHA3_SEL_C) += sha3.o
+# built in as the loadable one (=y): the same code, out of line
+ifeq ($(CONFIG_CRYPTO_SHA3_DYN_C),y)
+obj-y += sha3.o
+endif
 endif
 # named for the digest: Kbuild records loadable modules by base name alone, so of
 # two called module.o only one is ever linked
