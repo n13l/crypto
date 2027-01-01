@@ -50,10 +50,10 @@ visit_name(struct asn1 *name, const char **cn, size_t *len)
 						*len = n;
 					});
 			});
+			/* the value of any other attribute is not read */
+			ASN1_SKIP_REST(atv);
 		});
-		ASN1_END(rdn);
 	});
-	ASN1_END(*name);
 }
 
 /* Extension ::= SEQUENCE { extnID, critical DEFAULT FALSE, extnValue } */
@@ -100,7 +100,6 @@ visit_certificate(struct asn1_doc *doc, struct cert_fields *f)
 				REQUIRE_ASN1_INT(v, n, {
 					f->version = n;
 				});
-				ASN1_END(v);
 			});
 			REQUIRE_ASN1_BUF(tbs, ASN1_INTEGER, num, size, {
 				if (size > 1 && !num[0])
@@ -108,7 +107,7 @@ visit_certificate(struct asn1_doc *doc, struct cert_fields *f)
 				f->serial = num;
 				f->serial_len = size;
 			});
-			REQUIRE_ASN1_SEQ(tbs, alg, { });
+			REQUIRE_ASN1_SEQ(tbs, alg, { ASN1_SKIP_REST(alg); });
 			REQUIRE_ASN1_SEQ(tbs, name, {
 				visit_name(&name, &f->issuer, &f->issuer_len);
 			});
@@ -119,18 +118,18 @@ visit_certificate(struct asn1_doc *doc, struct cert_fields *f)
 				REQUIRE_ASN1_TIME(validity, when, {
 					f->not_after = when;
 				});
-				ASN1_END(validity);
 			});
 			REQUIRE_ASN1_SEQ(tbs, name, {
 				visit_name(&name, &f->subject, &f->subject_len);
 			});
 			REQUIRE_ASN1_SEQ(tbs, spki, {
-				REQUIRE_ASN1_SEQ(spki, alg, { });
+				REQUIRE_ASN1_SEQ(spki, alg, {
+					ASN1_SKIP_REST(alg);
+				});
 				REQUIRE_ASN1_BITS(spki, bits, size, unused, {
 					f->key = bits;
 					f->key_len = size;
 				});
-				ASN1_END(spki);
 			});
 			/* issuerUniqueID and subjectUniqueID: nobody's */
 			VISIT_ASN1(tbs, ASN1_CTX_PRIM(1), id, { });
@@ -141,17 +140,14 @@ visit_certificate(struct asn1_doc *doc, struct cert_fields *f)
 					                 ext, {
 						visit_extension(&ext, f);
 					});
-					ASN1_END(exts);
 				});
 			});
-			ASN1_END(tbs);
 		});
-		REQUIRE_ASN1_SEQ(cert, alg, { });
+		REQUIRE_ASN1_SEQ(cert, alg, { ASN1_SKIP_REST(alg); });
 		REQUIRE_ASN1_BITS(cert, bits, size, unused, {
 			f->sig = bits;
 			f->sig_len = size;
 		});
-		ASN1_END(cert);
 	});
 }
 
@@ -163,7 +159,6 @@ visit_cert(const unsigned char *der, size_t len)
 
 	VISIT_ASN1_DOC(doc, der, len, {
 		visit_certificate(&doc, &f);
-		ASN1_END(doc);
 	});
 	if (doc.err)
 		return 0;
@@ -184,9 +179,7 @@ visit_sig(const unsigned char *der, size_t len)
 			REQUIRE_ASN1_BIGNUM(seq, s, size, {
 				h = cmp_fold(h, s, size);
 			});
-			ASN1_END(seq);
 		});
-		ASN1_END(doc);
 	});
 	if (doc.err)
 		return 0;

@@ -54,9 +54,7 @@ __BEGIN_DECLS
  *                   REQUIRE_ASN1_BIGNUM(seq, s, slen, {
  *                           ...
  *                   });
- *                   ASN1_END(seq);
  *           });
- *           ASN1_END(doc);
  *   });
  *   if (doc.err)
  *           return -EBADMSG;
@@ -80,9 +78,16 @@ __BEGIN_DECLS
  * caller's source, so there is no recursion and no depth to bound.
  *
  * An element is cut out of its parent before its block runs, and the parent
- * is already past it. So a block reads what it wants of an element and leaves
- * the rest, an extension is skipped by not visiting it, and an element that
- * lies about its size can reach no further than the element holding it.
+ * is already past it. So an element that lies about its size can reach no
+ * further than the element holding it.
+ *
+ * Where a block ends, what it was handed has ended too. The closing brace of
+ * a SEQUENCE, of a SET, of what a tag wraps and of the document is the end of
+ * it in the schema, so it is where the visitor looks: anything left unread
+ * there fails the document, ASN1_E_TRAILING, and a schema is not written
+ * with a check after its last member. A block that means to leave the rest,
+ * the extensions of a type that has "..." in it or the members it has no use
+ * for, says so with ASN1_SKIP_REST().
  *
  * What goes wrong. The tag decides whether an element is the one asked for,
  * and nothing else does: with the right tag and anything wrong after it, a
@@ -92,9 +97,8 @@ __BEGIN_DECLS
  * empty, so walks over it end; and it is asked for once, at the end, of the
  * document: doc.err. Until then the blocks may have run on a document that is
  * about to be refused, so what they collected is not to be used before. A
- * required member that is absent, something left where ASN1_END() says a
- * SEQUENCE is over, and ASN1_FAIL(), which is the caller's own objection,
- * fail it the same way.
+ * required member that is absent, something left where a block ends, and
+ * ASN1_FAIL(), which is the caller's own objection, fail it the same way.
  *
  * What is read is DER and only DER: lengths definite, in the one shortest
  * form, of at most four bytes; tag numbers up to 30. BER's other spellings of
@@ -137,7 +141,7 @@ __BEGIN_DECLS
 #define ASN1_E_TAG		3	/* an identifier that is not DER's    */
 #define ASN1_E_VALUE		4	/* contents that are not of the type  */
 #define ASN1_E_RANGE		5	/* an INTEGER that does not fit       */
-#define ASN1_E_TRAILING		6	/* ASN1_END() with something left     */
+#define ASN1_E_TRAILING		6	/* a block ended with something left  */
 #define ASN1_E_MISSING		7	/* REQUIRE_ASN1_*(), and no member   */
 #define ASN1_E_REFUSED		8	/* ASN1_FAIL(): the caller's reasons  */
 #define ASN1_E_DEPTH		9	/* asn1_check(): nested too deep      */
@@ -327,6 +331,25 @@ asn1_end(struct asn1 *c)
 	if (unlikely(c->p != c->e))
 		return asn1_fail(c, c->p, ASN1_E_TRAILING);
 	return 1;
+}
+
+/* what is left is not read, and is not looked at either */
+static inline void
+asn1_skip_rest(struct asn1 *c)
+{
+	c->p = c->e;
+}
+
+/*
+ * Where the block of an element of @tag ends. What is constructed holds
+ * elements, and those are the block's to have read; what is primitive holds
+ * bytes, which the block was handed and owes nothing for.
+ */
+static inline void
+asn1_close(struct asn1 *c, unsigned int tag)
+{
+	if (tag & ASN1_CONSTRUCTED)
+		asn1_end(c);
 }
 
 /*
@@ -561,18 +584,20 @@ asn1_get_time(struct asn1 *c, s64 *when)
  * visitor of one. It makes @doc, a struct asn1_doc of the caller's, that
  * document, and runs its block, in which @doc is the run of elements those
  * bytes are, one in most uses and none in an empty one. What they must amount
- * to is the block's to say, with the visitors and with ASN1_END(doc) for
- * nothing after them.
+ * to is the block's to say, with the visitors; where the block ends the
+ * document has to have ended, like anything else a block is handed.
  *
  * The visitor is worth nothing. What it found wrong is in the document, which
  * outlives the block: doc.err is 0, or the ASN1_E_* of the first thing that
- * was not DER, or was missing, or that a visitor was told to fail, and doc.at
- * is the element it was. There is nothing to release, so a block may be left
- * by return or goto, and the document says as much then as it would have.
+ * was not DER, or was missing, or was left over, or that a visitor was told
+ * to fail, and doc.at is the element it was. There is nothing to release, so
+ * a block may be left by return or goto; the end it did not reach is then
+ * not looked for, and the document says what it had met until there.
  *
- * asn1_open() is what the visitor is made of, for a document that is not read
- * in one block: one kept in a structure, or opened in one function and read
- * in another.
+ * asn1_open() is the first half of the visitor, for a document that is not
+ * read in one block: one kept in a structure, or opened in one function and
+ * read in another. ASN1_END() is the other half, for where that reading is
+ * done.
  */
 static inline void
 asn1_open(struct asn1_doc *doc, const void *pdu, size_t bytes)
@@ -586,23 +611,27 @@ asn1_open(struct asn1_doc *doc, const void *pdu, size_t bytes)
 	doc->err = 0;
 }
 
-#define VISIT_ASN1_DOC(doc, pdu, bytes, ...) ({ \
-	asn1_open(&(doc), (pdu), (bytes)); \
+#define __VISIT_ASN1_DOC(d, doc, pdu, bytes, ...) ({ \
+	struct asn1_doc *d = &(doc); \
+	asn1_open(d, (pdu), (bytes)); \
 	__VA_ARGS__; \
-	(void)0; \
+	(void)asn1_end(&d->cur); \
 })
+#define VISIT_ASN1_DOC(doc, pdu, bytes, ...) \
+	__VISIT_ASN1_DOC(__ASN1_ID(d), doc, pdu, bytes, __VA_ARGS__)
 
 /*
  * DER carried inside a value, the key in a subjectPublicKey or the extension
  * in an extnValue: @bytes at @ptr, which a visitor of @cur handed out, as
- * @val, a run of the same document and failing with it.
+ * @val, a run of the same document and failing with it. It is all of the
+ * value, so it ends where the block does.
  */
 #define __VISIT_ASN1_DER(c, cur, val, ptr, bytes, ...) ({ \
 	struct asn1 c; \
 	c.p = (const u8 *)(ptr); \
 	c.e = c.p + (bytes); \
 	c.doc = ASN1_CUR(cur)->doc; \
-	({ struct asn1 val = c; __VA_ARGS__; }); \
+	({ struct asn1 val = c; __VA_ARGS__; (void)asn1_end(&val); }); \
 })
 #define VISIT_ASN1_DER(cur, val, ptr, bytes, ...) \
 	__VISIT_ASN1_DER(__ASN1_ID(c), cur, val, ptr, bytes, __VA_ARGS__)
@@ -627,8 +656,19 @@ asn1_open(struct asn1_doc *doc, const void *pdu, size_t bytes)
 #define ASN1_TAG(cur) asn1_tag(ASN1_CUR(cur))
 /* step over one element whatever it is; 0 when there is none */
 #define ASN1_SKIP(cur) asn1_skip(ASN1_CUR(cur))
-/* fail the document unless the run has been read to its end */
+/*
+ * Fail the document unless the run has been read to its end. The visitors do
+ * this where a block ends; it is for a run that is not read in a block, a
+ * document made with asn1_open(), and for a block that wants to know before
+ * its own end.
+ */
 #define ASN1_END(cur) asn1_end(ASN1_CUR(cur))
+/*
+ * Leave what is left of a run unread, so that where its block ends there is
+ * nothing left: the "..." of a type that may grow, and the members a caller
+ * does not read. What is skipped is not looked at, and may be anything.
+ */
+#define ASN1_SKIP_REST(cur) asn1_skip_rest(ASN1_CUR(cur))
 /* fail the document for a reason of the caller's own: what it read is DER
  * and is still not acceptable */
 #define ASN1_FAIL(cur) asn1_refuse(ASN1_CUR(cur))
@@ -671,68 +711,77 @@ asn1_open(struct asn1_doc *doc, const void *pdu, size_t bytes)
  */
 #define __ASN1_ID(what) STR_CONCAT(__asn1_##what##_, __COUNTER__)
 #define __ASN1_TAG(c) c##_tag
+#define __ASN1_GOT(c) c##_got
 
 /* what a visitor is worth when its element is not there */
 #define __ASN1_OPT(c) 0
 #define __ASN1_REQ(c) asn1_fail(c, (c)->p, ASN1_E_MISSING)
 
-#define __ASN1_VISIT(c, miss, cur, decl, get, ...) ({ \
+#define __ASN1_VISIT(c, miss, cur, decl, get, end, ...) ({ \
 	struct asn1 *c = ASN1_CUR(cur); \
 	__ASN1_AT(c); \
 	decl; \
-	(get) ? ({ __ASN1_TRACE(c); __VA_ARGS__; 1; }) : miss(c); \
+	(get) ? ({ __ASN1_TRACE(c); __VA_ARGS__; end; 1; }) : miss(c); \
 })
+/* the ones that hand out a value: nothing of it is left to look for */
+#define __ASN1_VISIT_VAL(c, miss, cur, decl, get, ...) \
+	__ASN1_VISIT(c, miss, cur, decl, get, (void)0, __VA_ARGS__)
 
 #define __VISIT_ASN1(c, miss, cur, tag, obj, ...) \
-	__ASN1_VISIT(c, miss, cur, struct asn1 obj, \
-	             asn1_get(c, (tag), &obj), __VA_ARGS__)
-#define __VISIT_ASN1_ANY(c, miss, cur, tag, obj, ...) \
 	__ASN1_VISIT(c, miss, cur, \
+	             const unsigned int __ASN1_TAG(c) = (tag); \
+	             struct asn1 obj, \
+	             asn1_get(c, __ASN1_TAG(c), &obj), \
+	             asn1_close(&obj, __ASN1_TAG(c)), __VA_ARGS__)
+#define __VISIT_ASN1_ANY(c, miss, cur, tag, obj, ...) \
+	__ASN1_VISIT_VAL(c, miss, cur, \
 	             unsigned int tag _unused; struct asn1 obj, \
 	             asn1_any(c, &tag, &obj), __VA_ARGS__)
 #define __VISIT_ASN1_BUF(c, miss, cur, tag, buf, size, ...) \
-	__ASN1_VISIT(c, miss, cur, \
+	__ASN1_VISIT_VAL(c, miss, cur, \
 	             const u8 *buf _unused; size_t size _unused, \
 	             asn1_get_buf(c, (tag), &buf, &size), __VA_ARGS__)
 #define __VISIT_ASN1_NUM(c, miss, cur, tag, num, ...) \
-	__ASN1_VISIT(c, miss, cur, s64 num _unused, \
+	__ASN1_VISIT_VAL(c, miss, cur, s64 num _unused, \
 	             asn1_get_num(c, (tag), &num), __VA_ARGS__)
 #define __VISIT_ASN1_BIGNUM(c, miss, cur, num, size, ...) \
-	__ASN1_VISIT(c, miss, cur, \
+	__ASN1_VISIT_VAL(c, miss, cur, \
 	             const u8 *num _unused; size_t size _unused, \
 	             asn1_get_bignum(c, &num, &size), __VA_ARGS__)
 #define __VISIT_ASN1_BOOL(c, miss, cur, val, ...) \
-	__ASN1_VISIT(c, miss, cur, int val _unused, \
+	__ASN1_VISIT_VAL(c, miss, cur, int val _unused, \
 	             asn1_get_bool(c, &val), __VA_ARGS__)
 #define __VISIT_ASN1_NULL(c, miss, cur, ...) \
-	__ASN1_VISIT(c, miss, cur, do { } while (0), \
+	__ASN1_VISIT_VAL(c, miss, cur, do { } while (0), \
 	             asn1_get_null(c), __VA_ARGS__)
 #define __VISIT_ASN1_BITS(c, miss, cur, bits, size, unused, ...) \
-	__ASN1_VISIT(c, miss, cur, \
+	__ASN1_VISIT_VAL(c, miss, cur, \
 	             const u8 *bits _unused; size_t size _unused; \
 	             unsigned int unused _unused, \
 	             asn1_get_bits(c, &bits, &size, &unused), __VA_ARGS__)
 #define __VISIT_ASN1_OID(c, miss, cur, oid, size, ...) \
-	__ASN1_VISIT(c, miss, cur, \
+	__ASN1_VISIT_VAL(c, miss, cur, \
 	             const u8 *oid _unused; size_t size _unused, \
 	             asn1_get_oid(c, &oid, &size), __VA_ARGS__)
 #define __VISIT_ASN1_STR(c, miss, cur, str, size, ...) \
-	__ASN1_VISIT(c, miss, cur, \
+	__ASN1_VISIT_VAL(c, miss, cur, \
 	             const char *str _unused; size_t size _unused, \
 	             asn1_get_str(c, &str, &size), __VA_ARGS__)
 #define __VISIT_ASN1_TIME(c, miss, cur, when, ...) \
-	__ASN1_VISIT(c, miss, cur, s64 when _unused, \
+	__ASN1_VISIT_VAL(c, miss, cur, s64 when _unused, \
 	             asn1_get_time(c, &when), __VA_ARGS__)
 
+/* an element ends in the step of the loop, where continue ends it too */
 #define __VISIT_ASN1_ARRAY(c, cur, tag, obj, ...) ({ \
 	struct asn1 *c = ASN1_CUR(cur); \
 	const unsigned int __ASN1_TAG(c) = (tag); \
-	for (;;) { \
-		struct asn1 obj; \
+	for (struct asn1 obj; ({ \
 		__ASN1_AT(c); \
-		if (!asn1_get(c, __ASN1_TAG(c), &obj)) \
-			break; \
-		__ASN1_TRACE(c); \
+		int __ASN1_GOT(c) = asn1_get(c, __ASN1_TAG(c), &obj); \
+		if (__ASN1_GOT(c)) \
+			__ASN1_TRACE(c); \
+		__ASN1_GOT(c); \
+	}); asn1_close(&obj, __ASN1_TAG(c))) { \
 		__VA_ARGS__; \
 	} \
 })
@@ -762,6 +811,12 @@ asn1_open(struct asn1_doc *doc, const void *pdu, size_t bytes)
  * The next element of @cur when its identifier octet is @tag: the block runs
  * with @obj, a run of its own over the contents, to visit in turn. That is
  * any tag there is, [n] included: ASN1_CTX(n), ASN1_CTX_PRIM(n).
+ *
+ * Where the block ends, @obj has to have been read to its end, or the
+ * document fails: see ASN1_SKIP_REST(). That is for a tag that is
+ * constructed, SEQUENCE, SET and ASN1_CTX(n), whose contents are elements.
+ * The contents of a primitive one are bytes, ASN1_PTR(obj) and
+ * ASN1_LEFT(obj) of them, and nothing is asked about those.
  */
 #define VISIT_ASN1(cur, tag, obj, ...) \
 	__VISIT_ASN1(__ASN1_ID(c), __ASN1_OPT, cur, tag, obj, __VA_ARGS__)
@@ -783,7 +838,11 @@ asn1_open(struct asn1_doc *doc, const void *pdu, size_t bytes)
 #define REQUIRE_ASN1_CTX(cur, n, obj, ...) \
 	REQUIRE_ASN1(cur, ASN1_CTX(n), obj, __VA_ARGS__)
 
-/* the next element whatever it is: @tag is declared too, and says */
+/*
+ * The next element whatever it is: @tag is declared too, and says. What was
+ * not asked for by type is not held to one: nothing looks at what the block
+ * left of @obj. That goes for VISIT_ASN1_EACH() below too.
+ */
 #define VISIT_ASN1_ANY(cur, tag, obj, ...) \
 	__VISIT_ASN1_ANY(__ASN1_ID(c), __ASN1_OPT, cur, tag, obj, __VA_ARGS__)
 #define REQUIRE_ASN1_ANY(cur, tag, obj, ...) \
@@ -794,7 +853,9 @@ asn1_open(struct asn1_doc *doc, const void *pdu, size_t bytes)
  * SEQUENCE OF and SET OF, and with VISIT_ASN1_EACH() every one that is left
  * whatever it is. The block is the body of the walk: break and continue are
  * the walk's. Neither is an expression, and there is none to require: a list
- * may be empty.
+ * may be empty. An element of VISIT_ASN1_ARRAY() ends where the block does,
+ * as one of VISIT_ASN1() does, and where continue leaves it; break leaves
+ * the walk, and that element with it.
  */
 #define VISIT_ASN1_ARRAY(cur, tag, obj, ...) \
 	__VISIT_ASN1_ARRAY(__ASN1_ID(c), cur, tag, obj, __VA_ARGS__)

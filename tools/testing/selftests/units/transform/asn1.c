@@ -258,9 +258,7 @@ visit_sig(const u8 *der, size_t len, size_t *bytes)
 		REQUIRE_ASN1_SEQ(doc, seq, {
 			REQUIRE_ASN1_BIGNUM(seq, r, rlen, { *bytes += rlen; });
 			REQUIRE_ASN1_BIGNUM(seq, s, slen, { *bytes += slen; });
-			ASN1_END(seq);
 		});
-		ASN1_END(doc);
 	});
 	return doc.err;
 }
@@ -392,8 +390,7 @@ test_doc_visitor(void **state)
 
 	/* a document is the next one it is made: nothing is left of the last */
 	VISIT_ASN1_DOC(doc, der, 5, {
-		REQUIRE_ASN1_SEQ(doc, seq, { });
-		ASN1_END(doc);
+		REQUIRE_ASN1_SEQ(doc, seq, { ASN1_SKIP_REST(seq); });
 	});
 	assert_int_equal(doc.err, 0);
 	assert_null(doc.at);
@@ -401,7 +398,7 @@ test_doc_visitor(void **state)
 	/* the bytes and their number are each asked for once */
 	i = ran = 0;
 	VISIT_ASN1_DOC(doc, (i++, der), (ran++, (size_t)5), {
-		REQUIRE_ASN1_SEQ(doc, seq, { });
+		REQUIRE_ASN1_SEQ(doc, seq, { ASN1_SKIP_REST(seq); });
 	});
 	assert_int_equal(doc.err, 0);
 	assert_int_equal(i, 1);
@@ -419,7 +416,6 @@ test_doc_visitor(void **state)
 		assert_int_equal(ASN1_TAG(doc), ASN1_INTEGER);
 		assert_int_equal(sum_ints(ASN1_CUR(doc)), 12);
 		assert_true(ASN1_DONE(doc));
-		ASN1_END(doc);
 	});
 	assert_int_equal(doc.err, 0);
 	VISIT_ASN1_DOC(doc, der, 5, {
@@ -452,7 +448,9 @@ test_doc_visitor(void **state)
 			if (i == 6)
 				break;
 			REQUIRE_ASN1_INT(doc, n, { sum += n; });
+			ASN1_SKIP_REST(doc);
 		});
+		/* the end a block did not reach is not looked for */
 		assert_int_equal(doc.err, 0);
 	}
 	assert_int_equal(i, 6);
@@ -497,7 +495,6 @@ out:
 		});
 		assert_int_equal(ASN1_ERROR(doc), 0);
 		REQUIRE_ASN1_NULL(doc, { ran++; });
-		ASN1_END(doc);
 	});
 	assert_int_equal(doc.err, 0);
 	assert_int_equal(inner.err, ASN1_E_MISSING);
@@ -529,6 +526,388 @@ out:
 	});
 	assert_int_equal(doc.err, 0);
 	assert_int_equal(sum, 57);
+}
+
+/* ---- where a block ends ------------------------------------------------ */
+
+/* a block left by return: the end it did not reach is not looked for */
+static int
+first_of_two(struct asn1_doc *doc, const u8 *der, size_t len)
+{
+	VISIT_ASN1_DOC(*doc, der, len, {
+		REQUIRE_ASN1_SEQ(*doc, seq, {
+			REQUIRE_ASN1_INT(seq, n, { return (int)n; });
+		});
+	});
+	return -1;
+}
+
+/*
+ * The closing brace of a block is the end of what the block was handed: the
+ * visitor looks there, and what is left unread fails the document.
+ */
+static void
+test_end(void **state)
+{
+	/* SEQUENCE { INTEGER 1, INTEGER 2 } NULL */
+	static const u8 text[] = {
+		0x30, 0x06, 0x02, 0x01, 0x01, 0x02, 0x01, 0x02, 0x05, 0x00,
+	};
+	const u8 *der = at_end(text, sizeof(text));
+	struct asn1_doc doc, inner;
+	unsigned int ran = 0, i;
+	s64 sum = 0;
+	int r;
+
+	(void)state;
+
+	/* all of it read: nothing is said, and nothing had to be written */
+	VISIT_ASN1_DOC(doc, der, 10, {
+		r = REQUIRE_ASN1_SEQ(doc, seq, {
+			REQUIRE_ASN1_INT(seq, n, { sum += n; });
+			REQUIRE_ASN1_INT(seq, n, { sum += n; });
+		});
+		/* what a visitor is worth is still whether its block ran */
+		assert_int_equal(r, 1);
+		REQUIRE_ASN1_NULL(doc, { });
+	});
+	assert_int_equal(doc.err, 0);
+	assert_null(doc.at);
+	assert_int_equal(sum, 3);
+
+	/* a member left in a SEQUENCE: it is where the document is wrong */
+	VISIT_ASN1_DOC(doc, der, 10, {
+		r = REQUIRE_ASN1_SEQ(doc, seq, {
+			REQUIRE_ASN1_INT(seq, n, { });
+			/* not yet: the block is not over */
+			assert_int_equal(doc.err, 0);
+		});
+		assert_int_equal(r, 1);
+		assert_int_equal(doc.err, ASN1_E_TRAILING);
+		REQUIRE_ASN1_NULL(doc, { ran++; });
+	});
+	assert_int_equal(doc.err, ASN1_E_TRAILING);
+	assert_ptr_equal(doc.at, der + 5);
+	/* the run around it went on: only what was left was left */
+	assert_int_equal(ran, 1);
+
+	/* all of them left, by a block with nothing in it */
+	VISIT_ASN1_DOC(doc, der, 10, {
+		REQUIRE_ASN1_SEQ(doc, seq, { });
+		REQUIRE_ASN1_NULL(doc, { });
+	});
+	assert_int_equal(doc.err, ASN1_E_TRAILING);
+	assert_ptr_equal(doc.at, der + 2);
+
+	/* an element left in the document, after the last one read */
+	VISIT_ASN1_DOC(doc, der, 10, {
+		REQUIRE_ASN1_SEQ(doc, seq, {
+			REQUIRE_ASN1_INT(seq, n, { });
+			REQUIRE_ASN1_INT(seq, n, { });
+		});
+	});
+	assert_int_equal(doc.err, ASN1_E_TRAILING);
+	assert_ptr_equal(doc.at, der + 8);
+
+	/* and the whole of it, by a document nothing was asked of */
+	VISIT_ASN1_DOC(doc, der, 10, { });
+	assert_int_equal(doc.err, ASN1_E_TRAILING);
+	assert_ptr_equal(doc.at, der);
+
+	/* a document of nothing, and a SEQUENCE of nothing, have ended */
+	VISIT_ASN1_DOC(doc, guard, 0, { });
+	assert_int_equal(doc.err, 0);
+	VISIT_ASN1_DOC(doc, at_end(BYTES(0x30, 0x00), 2), 2, {
+		REQUIRE_ASN1_SEQ(doc, seq, { });
+	});
+	assert_int_equal(doc.err, 0);
+	der = at_end(text, sizeof(text));
+
+	/*
+	 * ASN1_SKIP_REST() is how a block says the rest is not its own: the
+	 * "..." of a type that may grow, the members it has no use for. What
+	 * it skips is not looked at, so it need not be DER.
+	 */
+	VISIT_ASN1_DOC(doc, der, 10, {
+		REQUIRE_ASN1_SEQ(doc, seq, {
+			REQUIRE_ASN1_INT(seq, n, { });
+			assert_int_equal(ASN1_LEFT(seq), 3);
+			ASN1_SKIP_REST(seq);
+			assert_true(ASN1_DONE(seq));
+			/* nothing more is there to visit, or to require */
+			r = VISIT_ASN1_INT(seq, n, { fail(); });
+			assert_int_equal(r, 0);
+		});
+		ASN1_SKIP_REST(doc);
+		assert_ptr_equal(ASN1_PTR(doc), der + 10);
+	});
+	assert_int_equal(doc.err, 0);
+	VISIT_ASN1_DOC(doc, at_end(BYTES(0x30, 0x03, 0x05, 0x7f, 0xff), 5), 5, {
+		REQUIRE_ASN1_SEQ(doc, seq, { ASN1_SKIP_REST(seq); });
+	});
+	assert_int_equal(doc.err, 0);
+	der = at_end(text, sizeof(text));
+	/* skipping nothing is nothing, and it does not undo a failure */
+	VISIT_ASN1_DOC(doc, der, 10, {
+		REQUIRE_ASN1_NULL(doc, { fail(); });
+		ASN1_SKIP_REST(doc);
+		ASN1_SKIP_REST(doc);
+	});
+	assert_int_equal(doc.err, ASN1_E_MISSING);
+	assert_ptr_equal(doc.at, der);
+
+	/* the first thing wrong is the one kept: this end comes second */
+	VISIT_ASN1_DOC(doc, der, 10, {
+		REQUIRE_ASN1_SEQ(doc, seq, {
+			REQUIRE_ASN1_INT(seq, n, { });
+			ASN1_FAIL(seq);
+		});
+		REQUIRE_ASN1_NULL(doc, { });
+	});
+	assert_int_equal(doc.err, ASN1_E_REFUSED);
+	assert_ptr_equal(doc.at, der + 5);
+	VISIT_ASN1_DOC(doc, der, 10, {
+		REQUIRE_ASN1_SEQ(doc, seq, { });
+	});
+	assert_int_equal(doc.err, ASN1_E_TRAILING);
+	assert_ptr_equal(doc.at, der + 2);
+
+	/* a member that is not there has no block, and so no end */
+	VISIT_ASN1_DOC(doc, der, 10, {
+		r = VISIT_ASN1_SET(doc, set, { fail(); });
+		assert_int_equal(r, 0);
+		assert_int_equal(doc.err, 0);
+		ASN1_SKIP_REST(doc);
+	});
+	assert_int_equal(doc.err, 0);
+
+	/* every visitor of what holds elements: SET, [n], and any such tag */
+#define SOME(obj) { \
+	for (unsigned int k = 0; k < read; k++) \
+		REQUIRE_ASN1_NULL(obj, { ran++; }); \
+}
+	for (i = 0; i < 4; i++) {
+		static const u8 tags[] = { 0x31, 0xa3, 0x70, 0x30 };
+		u8 *p = room(6);
+
+		memcpy(p, BYTES(0x30, 0x04, 0x05, 0x00, 0x05, 0x00), 6);
+		p[0] = tags[i];
+		for (unsigned int read = 0; read <= 2; read++) {
+			ran = 0;
+			VISIT_ASN1_DOC(doc, p, 6, {
+				if (i == 0)
+					REQUIRE_ASN1_SET(doc, el, SOME(el));
+				else if (i == 1)
+					REQUIRE_ASN1_CTX(doc, 3, el, SOME(el));
+				else if (i == 2)
+					REQUIRE_ASN1(doc, 0x70, el, SOME(el));
+				else
+					VISIT_ASN1_SEQ(doc, el, SOME(el));
+			});
+			assert_int_equal(ran, read);
+			assert_int_equal(doc.err,
+			                 read == 2 ? 0 : ASN1_E_TRAILING);
+			if (read < 2)
+				assert_ptr_equal(doc.at, p + 2 + 2 * read);
+		}
+	}
+#undef SOME
+	/* the tag says which it is, and is asked for once */
+	der = at_end(text, sizeof(text));
+	i = 0;
+	VISIT_ASN1_DOC(doc, der, 10, {
+		REQUIRE_ASN1(doc, (i++, ASN1_SEQUENCE), seq, {
+			ASN1_SKIP_REST(seq);
+		});
+		REQUIRE_ASN1(doc, (i++, ASN1_NULL), val, { });
+	});
+	assert_int_equal(doc.err, 0);
+	assert_int_equal(i, 2);
+
+	/*
+	 * What is primitive holds bytes and not elements: the block was
+	 * handed them, and there is nothing of them to have read. So with
+	 * the visitors that hand out a value.
+	 */
+	VISIT_ASN1_DOC(doc, at_end(BYTES(0x82, 0x03, 'a', '.', 'b',
+	                                 0x04, 0x02, 0x05, 0x00,
+	                                 0x02, 0x01, 0x07), 12), 12, {
+		REQUIRE_ASN1(doc, ASN1_CTX_PRIM(2), name, {
+			assert_int_equal(ASN1_LEFT(name), 3);
+		});
+		REQUIRE_ASN1(doc, ASN1_OCTET_STRING, val, { });
+		REQUIRE_ASN1_BUF(doc, ASN1_INTEGER, buf, size, { });
+	});
+	assert_int_equal(doc.err, 0);
+
+	/*
+	 * What was asked for whatever it is was not asked for as a SEQUENCE:
+	 * VISIT_ASN1_ANY() and VISIT_ASN1_EACH() leave their block's element
+	 * alone, and are how one is stepped over unread.
+	 */
+	der = at_end(text, sizeof(text));
+	VISIT_ASN1_DOC(doc, der, 10, {
+		REQUIRE_ASN1_ANY(doc, tag, obj, {
+			assert_int_equal(tag, ASN1_SEQUENCE);
+			assert_int_equal(ASN1_LEFT(obj), 6);
+		});
+		REQUIRE_ASN1_ANY(doc, tag, obj, { });
+	});
+	assert_int_equal(doc.err, 0);
+	ran = 0;
+	VISIT_ASN1_DOC(doc, der, 10, {
+		VISIT_ASN1_EACH(doc, tag, obj, { ran++; });
+	});
+	assert_int_equal(doc.err, 0);
+	assert_int_equal(ran, 2);
+
+	/*
+	 * Each element of a list ends where the block does, and where
+	 * continue leaves it. break leaves the walk, with that element: it
+	 * is the rest of the list that is then left in what holds the list.
+	 */
+	der = at_end(BYTES(0x30, 0x0f,
+	                   0x30, 0x03, 0x02, 0x01, 0x01,
+	                   0x30, 0x03, 0x02, 0x01, 0x02,
+	                   0x30, 0x03, 0x02, 0x01, 0x03), 17);
+	sum = 0;
+	VISIT_ASN1_DOC(doc, der, 17, {
+		REQUIRE_ASN1_SEQ(doc, list, {
+			VISIT_ASN1_ARRAY(list, ASN1_SEQUENCE, item, {
+				REQUIRE_ASN1_INT(item, n, { sum += n; });
+			});
+		});
+	});
+	assert_int_equal(doc.err, 0);
+	assert_int_equal(sum, 6);
+	ran = 0;
+	VISIT_ASN1_DOC(doc, der, 17, {
+		REQUIRE_ASN1_SEQ(doc, list, {
+			VISIT_ASN1_ARRAY(list, ASN1_SEQUENCE, item, {
+				/* the second one is left as it is */
+				if (++ran != 2)
+					ASN1_SKIP_REST(item);
+			});
+		});
+	});
+	assert_int_equal(ran, 3);
+	assert_int_equal(doc.err, ASN1_E_TRAILING);
+	assert_ptr_equal(doc.at, der + 9);
+	ran = 0;
+	VISIT_ASN1_DOC(doc, der, 17, {
+		REQUIRE_ASN1_SEQ(doc, list, {
+			VISIT_ASN1_ARRAY(list, ASN1_SEQUENCE, item, {
+				if (++ran == 2)
+					continue;
+				ASN1_SKIP_REST(item);
+			});
+		});
+	});
+	assert_int_equal(ran, 3);
+	assert_int_equal(doc.err, ASN1_E_TRAILING);
+	assert_ptr_equal(doc.at, der + 9);
+	ran = 0;
+	VISIT_ASN1_DOC(doc, der, 17, {
+		REQUIRE_ASN1_SEQ(doc, list, {
+			VISIT_ASN1_ARRAY(list, ASN1_SEQUENCE, item, {
+				if (++ran == 2)
+					break;
+				ASN1_SKIP_REST(item);
+			});
+			/* the one it broke out of is not held to its end */
+			assert_int_equal(doc.err, 0);
+			assert_ptr_equal(ASN1_PTR(list), der + 12);
+		});
+	});
+	assert_int_equal(ran, 2);
+	assert_int_equal(doc.err, ASN1_E_TRAILING);
+	assert_ptr_equal(doc.at, der + 12);
+	/* a list of what is primitive has nothing to be held to */
+	ran = 0;
+	VISIT_ASN1_DOC(doc, der + 2, 15, {
+		VISIT_ASN1_ARRAY(doc, ASN1_SEQUENCE, item, {
+			VISIT_ASN1_ARRAY(item, ASN1_INTEGER, num, { ran++; });
+		});
+	});
+	assert_int_equal(doc.err, 0);
+	assert_int_equal(ran, 3);
+
+	/* DER in a value is all of the value, and ends where its block does */
+	der = at_end(BYTES(0x04, 0x05, 0x02, 0x01, 0x07, 0x05, 0x00), 7);
+	VISIT_ASN1_DOC(doc, der, 7, {
+		REQUIRE_ASN1_OCTETS(doc, buf, size, {
+			VISIT_ASN1_DER(doc, val, buf, size, {
+				REQUIRE_ASN1_INT(val, n, { });
+				REQUIRE_ASN1_NULL(val, { });
+			});
+		});
+	});
+	assert_int_equal(doc.err, 0);
+	VISIT_ASN1_DOC(doc, der, 7, {
+		REQUIRE_ASN1_OCTETS(doc, buf, size, {
+			VISIT_ASN1_DER(doc, val, buf, size, {
+				REQUIRE_ASN1_INT(val, n, { });
+			});
+		});
+	});
+	assert_int_equal(doc.err, ASN1_E_TRAILING);
+	assert_ptr_equal(doc.at, der + 5);
+	/* so does a document in one, which is wrong on its own account */
+	VISIT_ASN1_DOC(doc, der, 7, {
+		REQUIRE_ASN1_OCTETS(doc, buf, size, {
+			VISIT_ASN1_DOC(inner, buf, size, {
+				REQUIRE_ASN1_INT(inner, n, { });
+			});
+		});
+	});
+	assert_int_equal(doc.err, 0);
+	assert_int_equal(inner.err, ASN1_E_TRAILING);
+	assert_ptr_equal(inner.at, der + 5);
+
+	/*
+	 * A block that is left is not a block that ended: by return, break,
+	 * continue or goto the caller has taken over, and the document says
+	 * what it had met until then.
+	 */
+	der = at_end(text, sizeof(text));
+	assert_int_equal(first_of_two(&doc, der, 10), 1);
+	assert_int_equal(doc.err, 0);
+	for (i = 0; i < 2; i++) {
+		VISIT_ASN1_DOC(doc, der, 10, {
+			REQUIRE_ASN1_SEQ(doc, seq, {
+				if (i)
+					break;
+				continue;
+			});
+			fail();
+		});
+		fail();
+	}
+	assert_int_equal(i, 1);
+	assert_int_equal(doc.err, 0);
+	VISIT_ASN1_DOC(doc, der, 10, {
+		REQUIRE_ASN1_SEQ(doc, seq, { goto out; });
+	});
+	fail();
+out:
+	assert_int_equal(doc.err, 0);
+
+	/*
+	 * A document made with asn1_open() is read in no block, so nothing
+	 * ends it: ASN1_END() is the other half of the visitor, and is the
+	 * same answer at the same place.
+	 */
+	asn1_open(&doc, der, 10);
+	REQUIRE_ASN1_SEQ(doc, seq, { ASN1_SKIP_REST(seq); });
+	assert_int_equal(doc.err, 0);
+	assert_int_equal(ASN1_END(doc), 0);
+	assert_int_equal(doc.err, ASN1_E_TRAILING);
+	assert_ptr_equal(doc.at, der + 8);
+	asn1_open(&doc, der, 10);
+	REQUIRE_ASN1_SEQ(doc, seq, { ASN1_SKIP_REST(seq); });
+	REQUIRE_ASN1_NULL(doc, { });
+	assert_int_equal(ASN1_END(doc), 1);
+	assert_int_equal(doc.err, 0);
 }
 
 /* ---- lengths ----------------------------------------------------------- */
@@ -780,6 +1159,8 @@ test_tags(void **state)
 			assert_int_equal(r, 0);
 			r = VISIT_ASN1_CTX(one, 16, in, { ran++; });
 			assert_int_equal(r, tag == 0xb0);
+			/* the other four are still there, and not wanted */
+			ASN1_SKIP_REST(one);
 		});
 	});
 	assert_int_equal(ran, 1);
@@ -817,6 +1198,9 @@ test_tags(void **state)
 		assert_int_equal(r, !high);
 		if (high)
 			assert_failed(doc, ASN1_E_TAG, 0);
+		else if (t & ASN1_CONSTRUCTED)
+			/* elements, which the block was to read: test_end() */
+			assert_failed(doc, ASN1_E_TRAILING, 2);
 		else
 			assert_fine(doc);
 
@@ -903,13 +1287,15 @@ test_visit(void **state)
 	assert_true(ASN1_DONE(doc));
 	assert_fine(doc);
 
-	/* a block reads what it wants and leaves the rest: the parent is
-	 * past the element either way */
+	/* a block reads what it wants and says that it leaves the rest: the
+	 * parent is past the element either way */
 	LOAD(doc, 0x30, 0x06, 0x02, 0x01, 0x01, 0x02, 0x01, 0x02, 0x05, 0x00);
 	r = VISIT_ASN1_SEQ(doc, seq, {
 		r = VISIT_ASN1_INT(seq, n, { assert_int_equal(n, 1); });
 		assert_int_equal(r, 1);
 		assert_false(ASN1_DONE(seq));
+		ASN1_SKIP_REST(seq);
+		assert_true(ASN1_DONE(seq));
 	});
 	assert_int_equal(r, 1);
 	r = VISIT_ASN1_NULL(doc, { });
@@ -1833,14 +2219,17 @@ test_array(void **state)
 	REQUIRE_ASN1_SEQ(doc, list, {
 		VISIT_ASN1_ARRAY(list, ASN1_SEQUENCE, item, {
 			ran++;
-			if (ran == 2)
+			if (ran == 2) {
+				ASN1_SKIP_REST(item);
 				continue;
+			}
 			if (ran == 4)
 				break;
 			REQUIRE_ASN1_INT(item, n, { sum += (unsigned int)n; });
 		});
 		/* the one it broke out of was taken; the rest was not */
 		assert_int_equal(ASN1_TAG(list), ASN1_NULL);
+		ASN1_SKIP_REST(list);
 	});
 	assert_int_equal(ran, 4);
 	assert_int_equal(sum, 1 + 3);
@@ -1851,7 +2240,10 @@ test_array(void **state)
 	          0x30, 0x7f, 0x02, 0x01, 0x02,
 	          0x30, 0x03, 0x02, 0x01, 0x03);
 	ran = 0;
-	VISIT_ASN1_ARRAY(doc, ASN1_SEQUENCE, item, { ran++; });
+	VISIT_ASN1_ARRAY(doc, ASN1_SEQUENCE, item, {
+		ASN1_SKIP_REST(item);
+		ran++;
+	});
 	assert_int_equal(ran, 1);
 	assert_failed(doc, ASN1_E_TRUNCATED, 5);
 	assert_true(ASN1_DONE(doc));
@@ -2019,7 +2411,6 @@ visit_rsa_key(struct asn1 *key, struct rsa_seen *seen)
 			seen->n_len = size;
 		});
 		REQUIRE_ASN1_INT(seq, n, { seen->e = n; });
-		ASN1_END(seq);
 	});
 	ASN1_END(*key);
 }
@@ -2043,7 +2434,6 @@ test_val(void **state)
 				                       OID_RSA_ENCRYPTION);
 			});
 			REQUIRE_ASN1_NULL(alg, { seen.null = 1; });
-			ASN1_END(alg);
 		});
 		REQUIRE_ASN1_BITS(spki, bits, size, unused, {
 			assert_int_equal(unused, 0);
@@ -2052,7 +2442,6 @@ test_val(void **state)
 				visit_rsa_key(&key, &seen);
 			});
 		});
-		ASN1_END(spki);
 	});
 	assert_true(ASN1_DONE(doc));
 	assert_fine(doc);
@@ -2298,12 +2687,12 @@ visit_name(struct asn1 *name, struct name_seen *seen)
 					*text = str;
 					*len = size;
 				});
-				ASN1_END(atv);
+			} else {
+				/* a value of a type that is not ours to read */
+				ASN1_SKIP_REST(atv);
 			}
 		});
-		ASN1_END(rdn);
 	});
-	ASN1_END(*name);
 }
 
 static unsigned int
@@ -2341,7 +2730,6 @@ visit_extension(struct asn1 *ext, struct cert_seen *seen)
 					seen->ca = (unsigned int)ca;
 				});
 				VISIT_ASN1_INT(bc, n, { seen->pathlen = n; });
-				ASN1_END(bc);
 			});
 			break;
 		case EXT_KEY_USAGE:
@@ -2394,7 +2782,6 @@ visit_certificate(struct asn1_doc *doc, struct cert_seen *seen)
 		REQUIRE_ASN1_SEQ(cert, tbs, {
 			VISIT_ASN1_CTX(tbs, 0, v, {
 				REQUIRE_ASN1_INT(v, n, { seen->version = n; });
-				ASN1_END(v);
 			});
 			REQUIRE_ASN1_BUF(tbs, ASN1_INTEGER, num, size, {
 				seen->serial = num;
@@ -2406,7 +2793,6 @@ visit_certificate(struct asn1_doc *doc, struct cert_seen *seen)
 					                OID_ECDSA_SHA256);
 				});
 				/* ecdsa-with-SHA256 has no parameters */
-				ASN1_END(alg);
 			});
 			REQUIRE_ASN1_SEQ(tbs, name, {
 				visit_name(&name, &seen->issuer);
@@ -2418,7 +2804,6 @@ visit_certificate(struct asn1_doc *doc, struct cert_seen *seen)
 				REQUIRE_ASN1_TIME(validity, when, {
 					seen->not_after = when;
 				});
-				ASN1_END(validity);
 			});
 			REQUIRE_ASN1_SEQ(tbs, name, {
 				visit_name(&name, &seen->subject);
@@ -2439,7 +2824,6 @@ visit_certificate(struct asn1_doc *doc, struct cert_seen *seen)
 					seen->key_len = size;
 					seen->key_unused = unused;
 				});
-				ASN1_END(spki);
 			});
 			/* issuerUniqueID, subjectUniqueID: stepped over */
 			VISIT_ASN1(tbs, ASN1_CTX_PRIM(1), id, { });
@@ -2450,11 +2834,8 @@ visit_certificate(struct asn1_doc *doc, struct cert_seen *seen)
 					                 ext, {
 						visit_extension(&ext, seen);
 					});
-					ASN1_END(exts);
 				});
-				ASN1_END(wrap);
 			});
-			ASN1_END(tbs);
 		});
 		/* the TBSCertificate whole: what the signature is over */
 		seen->tbs_len = (size_t)(ASN1_PTR(cert) - seen->tbs);
@@ -2463,34 +2844,28 @@ visit_certificate(struct asn1_doc *doc, struct cert_seen *seen)
 				seen->outer = ASN1_OID_IS(oid, size,
 				                          OID_ECDSA_SHA256);
 			});
-			ASN1_END(alg);
 		});
 		REQUIRE_ASN1_BITS(cert, bits, size, unused, {
 			seen->sig = bits;
 			seen->sig_len = size;
 			seen->sig_unused = unused;
 		});
-		ASN1_END(cert);
 	});
 }
 
 /*
- * What the document came to: 0, or the ASN1_E_* it failed with, or -1 for
- * bytes after the certificate.
+ * What the document came to: 0, or the ASN1_E_* it failed with, which is
+ * ASN1_E_TRAILING for bytes after the certificate.
  */
 static int
 visit_cert(const u8 *der, size_t len, struct cert_seen *seen)
 {
 	struct asn1_doc doc;
-	unsigned int left = 0;
 
 	VISIT_ASN1_DOC(doc, der, len, {
 		visit_certificate(&doc, seen);
-		left = !ASN1_DONE(doc);
 	});
-	if (doc.err)
-		return (int)doc.err;
-	return left ? -1 : 0;
+	return (int)doc.err;
 }
 
 #define assert_text(ptr, len, text) do { \
@@ -2574,9 +2949,7 @@ test_certificate(void **state)
 			REQUIRE_ASN1_BIGNUM(seq, num, size, {
 				ran += size >= 31;
 			});
-			ASN1_END(seq);
 		});
-		ASN1_END(sig);
 	});
 	assert_int_equal(sig.err, 0);
 	assert_int_equal(ran, 2);
@@ -2589,7 +2962,7 @@ test_certificate(void **state)
 		more[sizeof(asn1_cert)] = 0x00;
 		seen = (struct cert_seen){ 0 };
 		assert_int_equal(visit_cert(more, sizeof(asn1_cert) + 1,
-		                            &seen), -1);
+		                            &seen), ASN1_E_TRAILING);
 		/* and a zero is not an element to have after it */
 		if (DEPTH >= CERT_DEPTH)
 			assert_int_equal(asn1_check(more, sizeof(asn1_cert) + 1,
@@ -3320,6 +3693,7 @@ main(void)
 	const struct CMUnitTest tests[] = {
 		cmocka_unit_test(test_doc),
 		cmocka_unit_test(test_doc_visitor),
+		cmocka_unit_test(test_end),
 		cmocka_unit_test(test_lengths),
 		cmocka_unit_test(test_lengths_against_reference),
 		cmocka_unit_test(test_tags),

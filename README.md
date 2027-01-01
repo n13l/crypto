@@ -206,9 +206,7 @@ VISIT_ASN1_DOC(doc, sig, len, {
         REQUIRE_ASN1_SEQ(doc, seq, {            /* Ecdsa-Sig-Value */
                 REQUIRE_ASN1_BIGNUM(seq, r, rlen, { ... });
                 REQUIRE_ASN1_BIGNUM(seq, s, slen, { ... });
-                ASN1_END(seq);
         });
-        ASN1_END(doc);
 });
 if (doc.err)
         return -EBADMSG;
@@ -219,6 +217,13 @@ and `VISIT_JSON_DOC` there, and it is a structure of the caller's, `struct
 asn1_doc` and `struct json_doc`. The visitor is worth nothing: what was wrong
 with a document is kept in the document, `doc.err`, 0 for nothing, with
 `doc.at` for where. Nothing is released after it.
+
+Where a block ends, what it was handed has ended: the closing brace of a
+SEQUENCE, a SET, a tag's contents or the document is where the visitor checks
+that nothing is left unread, so a schema has no check of its own after its
+last member, and bytes after a signature fail it without being asked about.
+A block that means to leave the rest, the extensions of a type that may grow
+or members it has no use for, says so with `ASN1_SKIP_REST(seq)`.
 
 It is a header of inline functions and macros: no callbacks, no allocation, no
 copies, and nothing to link. A `VISIT_ASN1_*` visitor is for a member that may
