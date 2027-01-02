@@ -424,6 +424,24 @@ tlv_get_rest(struct tlv *c, const u8 **ptr, size_t *size)
 	} \
 })
 
+/*
+ * The type of a walk by cases has the one name, which a walk inside it hides:
+ * a case is of the walk it is written in. The label is not in parentheses, for
+ * a range is none that could be.
+ */
+#define __VISIT_TLV_CASES(cur, fmt, val, ...) \
+	VISIT_TLV_EACH(cur, fmt, __tlv_case, val, \
+	               switch (__tlv_case) { __VA_ARGS__ })
+#define __TLV_CASE(want, ...) \
+	case want: { \
+		__VA_ARGS__; \
+	} break
+#define __TLV_DEFAULT(type, ...) \
+	default: { \
+		const u64 type _unused = __tlv_case; \
+		__VA_ARGS__; \
+	} break
+
 #define __TLV_SKIP(c, cur, fmt) ({ \
 	struct tlv *c = TLV_CUR(cur), __TLV_VAL(c); \
 	u64 __TLV_TYPE(c); \

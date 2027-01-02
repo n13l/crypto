@@ -77,19 +77,11 @@ struct hello {
 static void
 read_params(struct tlv *ext, struct hello *h)
 {
-	VISIT_TLV_EACH(*ext, TLV_QUIC_PARAM, id, val, {
-		switch (id) {
-		case 0x04:
-			TLV_VARINT(val, h->max_data);
-			break;
-		case 0x08:
-			TLV_VARINT(val, h->streams);
-			break;
-		case 0x0f:
-			TLV_REST(val, h->scid, h->scid_len,
-			         h->scid_len <= 20);
-			break;
-		}
+	VISIT_TLV_CASES(*ext, TLV_QUIC_PARAM, val, {
+		TLV_CASE(0x04, TLV_VARINT(val, h->max_data));
+		TLV_CASE(0x08, TLV_VARINT(val, h->streams));
+		TLV_CASE(0x0f, TLV_REST(val, h->scid, h->scid_len,
+		                        h->scid_len <= 20));
 	});
 }
 
@@ -239,23 +231,17 @@ test_tcp(void **state)
 	(void)state;
 #define READ_TCP(...) \
 	VISIT_TLV_DOC(doc, __VA_ARGS__, { \
-		VISIT_TLV_EACH(doc, TLV_TCP_OPTION, type, val, { \
-			switch (type) { \
-			case 2: \
-				TLV_BE16(val, o.mss, o.mss >= 536, E_MSS); \
-				break; \
-			case 3: \
-				TLV_U8(val, o.scale); \
-				break; \
-			case 4: \
+		VISIT_TLV_CASES(doc, TLV_TCP_OPTION, val, { \
+			TLV_CASE(2, TLV_BE16(val, o.mss, o.mss >= 536, E_MSS)); \
+			TLV_CASE(3, TLV_U8(val, o.scale)); \
+			TLV_CASE(4, { \
 				TLV_END(val); \
 				o.sack = 1; \
-				break; \
-			case 8: \
+			}); \
+			TLV_CASE(8, { \
 				TLV_BE32(val, o.ts); \
 				TLV_BE32(val, o.echo); \
-				break; \
-			} \
+			}); \
 		}); \
 	})
 #define TCP(...) do { \
@@ -465,20 +451,18 @@ test_stun(void **state)
 		TLV_BE16(doc, size, size == TLV_LEFT(doc) - 16);
 		TLV_BE32(doc, cookie, cookie == 0x2112a442);
 		TLV_SKIP_BYTES(doc, 12);
-		VISIT_TLV_EACH(doc, TLV_STUN, type, val, {
-			switch (type) {
-			case 0x8022: TLV_REST(val, name, name_len); break;
-			case 0x0024: TLV_BE32(val, prio); break;
-			case 0x8029: TLV_BE64(val, tie); break;
-			case 0x0006: TLV_REST(val, user, user_len); break;
-			case 0x0008:
+		VISIT_TLV_CASES(doc, TLV_STUN, val, {
+			TLV_CASE(0x8022, TLV_REST(val, name, name_len));
+			TLV_CASE(0x0024, TLV_BE32(val, prio));
+			TLV_CASE(0x8029, TLV_BE64(val, tie));
+			TLV_CASE(0x0006, TLV_REST(val, user, user_len));
+			TLV_CASE(0x0008, {
 				/* what it covers ends where it begins */
 				at = TLV_HEAD(val);
 				TLV_BYTES(val, 20, mac);
-				break;
-			case 0x8028: TLV_BE32(val, crc); break;
-			default: TLV_FAIL(val);
-			}
+			});
+			TLV_CASE(0x8028, TLV_BE32(val, crc));
+			TLV_DEFAULT(type, TLV_FAIL(val));
 		});
 	});
 	assert_fine(doc);
@@ -507,12 +491,10 @@ test_radius(void **state)
 		TLV_U8(doc, id);
 		TLV_BE16(doc, size, size == sizeof(radius));
 		TLV_BYTES(doc, 16, auth);
-		VISIT_TLV_EACH(doc, TLV_RADIUS, type, val, {
-			switch (type) {
-			case 1: TLV_REST(val, user, user_len); break;
-			case 4: TLV_BE32(val, nas); break;
-			case 5: TLV_BE32(val, port); break;
-			}
+		VISIT_TLV_CASES(doc, TLV_RADIUS, val, {
+			TLV_CASE(1, TLV_REST(val, user, user_len));
+			TLV_CASE(4, TLV_BE32(val, nas));
+			TLV_CASE(5, TLV_BE32(val, port));
 		});
 	});
 	assert_fine(doc);
@@ -559,21 +541,17 @@ test_ip6(void **state)
 	(void)state;
 	VISIT_VECTOR(doc, nd_ra, {
 		TLV_SKIP_BYTES(doc, 16);
-		VISIT_TLV_EACH(doc, TLV_ND_OPTION, type, val, {
-			switch (type) {
-			case 1:
-				TLV_BYTES(val, 6, mac);
-				break;
-			case 3:
+		VISIT_TLV_CASES(doc, TLV_ND_OPTION, val, {
+			TLV_CASE(1, TLV_BYTES(val, 6, mac));
+			TLV_CASE(3, {
 				TLV_U8(val, bits);
 				TLV_SKIP_BYTES(val, 13);
 				TLV_BYTES(val, 16, prefix);
-				break;
-			case 5:
+			});
+			TLV_CASE(5, {
 				TLV_SKIP_BYTES(val, 2);
 				TLV_BE32(val, mtu);
-				break;
-			}
+			});
 		});
 	});
 	assert_fine(doc);
@@ -830,6 +808,73 @@ test_block_end(void **state)
 	assert_fine(doc);
 	assert_int_equal(seen, 1);
 	assert_int_equal(TLV_LEFT(doc), 3);
+}
+
+/* a walk by cases: which one runs, and what ends it */
+static void
+test_cases(void **state)
+{
+	struct tlv_doc doc;
+	unsigned int one = 0, range = 0, other = 0, inner = 0, twice = 0;
+
+	(void)state;
+#define WALK() \
+	VISIT_TLV_CASES(doc, TLV_8_8, val, { \
+		TLV_CASE(1, TLV_U8(val, one)); \
+		TLV_CASE(0x10 ... 0x1f, { \
+			unsigned int a = 0, b = 0; \
+			TLV_U8(val, a); \
+			TLV_U8(val, b); \
+			range += a + b; \
+		}); \
+		TLV_CASE(2, { \
+			/* the cases and the type in here are its own */ \
+			VISIT_TLV_CASES(val, TLV_8_8, sub, { \
+				TLV_CASE(1, TLV_U8(sub, inner)); \
+				TLV_DEFAULT(type, twice = (unsigned int)type); \
+			}); \
+		}); \
+		TLV_CASE(3, { \
+			if (TLV_LEFT(val) == 1) \
+				continue; \
+			if (TLV_LEFT(val) == 2) \
+				break; \
+			TLV_FAIL(val); \
+		}); \
+		TLV_CASE(4); \
+		TLV_DEFAULT(type, other += (unsigned int)type); \
+	})
+	LOAD(doc, 1, 1, 42, 2, 5, 1, 1, 7, 9, 0, 0x10, 2, 1, 2, 0x1f, 2, 3, 4,
+	     3, 1, 0, 3, 2, 0, 0, 4, 1, 9, 0x20, 0, 0x21, 1, 5);
+	WALK();
+	assert_fine(doc);
+	assert_int_equal(TLV_LEFT(doc), 0);
+	assert_int_equal(one, 42);
+	assert_int_equal(inner, 7);
+	assert_int_equal(twice, 9);
+	assert_int_equal(range, 10);
+	assert_int_equal(other, 0x41);
+
+	/* what was wrong in a case ends the walk, and is where it was */
+	other = 0;
+	LOAD(doc, 3, 3, 1, 2, 3, 0x20, 0);
+	WALK();
+	assert_failed(doc, TLV_E_REFUSED, 2);
+	LOAD(doc, 1, 2, 42, 43, 0x20, 0);
+	WALK();
+	assert_failed(doc, TLV_E_TRAILING, 3);
+	LOAD(doc, 2, 3, 1, 1, 7, 2, 2, 1, 9, 0x20, 0);
+	WALK();
+	assert_failed(doc, TLV_E_TRUNCATED, 7);
+	assert_int_equal(other, 0);
+#undef WALK
+
+	/* without a default what has no case is passed over */
+	one = 0;
+	LOAD(doc, 9, 1, 1, 1, 1, 5, 9, 0);
+	VISIT_TLV_CASES(doc, TLV_8_8, val, { TLV_CASE(1, TLV_U8(val, one)); });
+	assert_fine(doc);
+	assert_int_equal(one, 5);
 }
 
 static void
@@ -1394,6 +1439,7 @@ main(void)
 		cmocka_unit_test(test_ber),
 		cmocka_unit_test(test_optional),
 		cmocka_unit_test(test_block_end),
+		cmocka_unit_test(test_cases),
 		cmocka_unit_test(test_numbers),
 		cmocka_unit_test(test_condition),
 		cmocka_unit_test(test_formats),

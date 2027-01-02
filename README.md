@@ -442,15 +442,9 @@ constant:
 struct tlv_doc doc;
 
 VISIT_TLV_DOC(doc, opts, len, {
-        VISIT_TLV_EACH(doc, TLV_TCP_OPTION, type, val, {
-                switch (type) {
-                case 2:
-                        TLV_BE16(val, peer->mss, peer->mss >= 536, E_MSS);
-                        break;
-                case 3:
-                        TLV_U8(val, peer->scale, peer->scale <= 14, E_SCALE);
-                        break;
-                }
+        VISIT_TLV_CASES(doc, TLV_TCP_OPTION, val, {
+                TLV_CASE(2, TLV_BE16(val, peer->mss, peer->mss >= 536, E_MSS));
+                TLV_CASE(3, TLV_U8(val, peer->scale, peer->scale <= 14, E_SCALE));
         });
 });
 if (doc.err)
@@ -479,8 +473,10 @@ if (doc.err)
 Any other is put together from the same parts, `TLV_8_16 | TLV_LE | TLV_PAD(2)`:
 the widths `TLV_8_8` to `TLV_32_32`, and the flags in the header.
 
-`VISIT_TLV_EACH` walks the elements and passes over those the block leaves
-alone. `VISIT_TLV` and `TLV_BUF` are for a format whose order is given: the next
+`VISIT_TLV_CASES` walks the elements and passes over those that have no
+`TLV_CASE`, or gives them to `TLV_DEFAULT(type, ...)`. `VISIT_TLV_EACH(doc, fmt,
+type, val, ...)` is the walk underneath, with a block that runs for every
+element. `VISIT_TLV` and `TLV_BUF` are for a format whose order is given: the next
 element has to be of the type, or with `_OPTIONAL` may be another.
 `VISIT_TLV_VEC` and `TLV_VEC` are a length without a type, `TLV_L8` to
 `TLV_L32`, and `TLV_U8`, `TLV_BE16`, `TLV_LE32`, `TLV_VARINT`, `TLV_BYTES` and

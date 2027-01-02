@@ -45,14 +45,10 @@ __BEGIN_DECLS
  *           TLV_VEC(doc, TLV_L16, suites, suites_len);
  *           TLV_VEC(doc, TLV_L8, methods, methods_len);
  *           VISIT_TLV_VEC_OPTIONAL(doc, TLV_L16, exts, {
- *                   VISIT_TLV_EACH(exts, TLV_TLS_EXTENSION, type, ext, {
- *                           switch (type) {
- *                           case 0x0010:
- *                                   VISIT_TLV_VEC(ext, TLV_L16, names, {
- *                                           ...
- *                                   });
- *                                   break;
- *                           }
+ *                   VISIT_TLV_CASES(exts, TLV_TLS_EXTENSION, ext, {
+ *                           TLV_CASE(0x0010, VISIT_TLV_VEC(ext, TLV_L16, names, {
+ *                                   ...
+ *                           }));
  *                   });
  *           });
  *   });
@@ -232,6 +228,32 @@ struct tlv_doc {
  */
 #define VISIT_TLV_EACH(cur, fmt, type, val, ...) \
 	__VISIT_TLV_EACH(__TLV_ID(c), cur, fmt, type, val, __VA_ARGS__)
+
+/*
+ * The same walk, for when all there is to do depends on the type:
+ *
+ *   VISIT_TLV_CASES(doc, TLV_TCP_OPTION, val, {
+ *           TLV_CASE(2, TLV_BE16(val, mss, mss >= 536, E_MSS));
+ *           TLV_CASE(3, TLV_U8(val, scale, scale <= 14, E_SCALE));
+ *           TLV_CASE(4, {
+ *                   TLV_END(val);
+ *                   sack = 1;
+ *           });
+ *   });
+ *
+ * It is a switch, and the block has nothing in it but cases: one type twice
+ * does not compile, and what is to be done for every element needs
+ * VISIT_TLV_EACH(). @want is a constant, or a range of them, 0x10 ... 0x1f. An
+ * element without a case is passed over, or is TLV_DEFAULT()'s, which has its
+ * type in @type.
+ *
+ * A case does not run on into the next one. break leaves it, and continue goes
+ * on to the next element, which after a case is the same thing.
+ */
+#define VISIT_TLV_CASES(cur, fmt, val, ...) \
+	__VISIT_TLV_CASES(cur, fmt, val, __VA_ARGS__)
+#define TLV_CASE(want, ...)	__TLV_CASE(want, __VA_ARGS__)
+#define TLV_DEFAULT(type, ...)	__TLV_DEFAULT(type, __VA_ARGS__)
 
 /*
  * The next element of @cur, when it is of type @want: for a format whose order
