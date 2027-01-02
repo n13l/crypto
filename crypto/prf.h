@@ -56,6 +56,7 @@ struct prf_algorithm {
 	unsigned int id;
 	prf_derive_fn derive;
 	unsigned int priority;		/* enum crypto_priority             */
+	unsigned int built_in;		/* set as it registers, not by hand */
 };
 
 typedef int (*fn_prf_enum)(struct prf_algorithm *);
@@ -67,6 +68,21 @@ struct prf_algorithm *crypto_prf_by_id(unsigned int id);
 struct prf_algorithm *crypto_prf_get(unsigned int id);
 void crypto_prf_put(struct prf_algorithm *alg);
 void crypto_prf_enum(fn_prf_enum fn);
+
+#ifndef __CRYPTO_PRF_MODULE__
+/*
+ * The same by the one that crypto_prf_by_id() finds. What is built in is called
+ * directly, by a switch over the id in @algo; what was loaded through the
+ * function it registered. 0, or -1 with nothing written where @algo is NULL or
+ * cannot compute. @ctx is working space and holds nothing from call to call.
+ */
+static inline int
+crypto_prf(const struct prf_algorithm *algo, struct prf_context *ctx,
+           const u8 *secret, unsigned int secret_len,
+           const u8 *seed1, unsigned int seed1_len,
+           const u8 *seed2, unsigned int seed2_len,
+           u8 *out, unsigned int len);
+#endif
 
 /*
  * The functions the build has, each with HAVE_PRF_<FAMILY>_BUILT_IN defined:

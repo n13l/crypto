@@ -4,7 +4,8 @@
 /*
  * The built-in half of <crypto/digest.h>, which says what each call here does:
  * the backend of each family the build has, the calls that name their digest,
- * and the calls by id over both the built-in backends and the registry.
+ * the calls that are given a structure, and the ones by id over both the
+ * built-in backends and the registry.
  */
 #ifndef __CRYPTO_DIGEST_H__
 #error "include <crypto/digest.h>"
@@ -226,6 +227,18 @@ digest_module_init(struct digest *d, enum algorithm_digest algo)
 }
 
 static inline int
+digest_module_hash(enum algorithm_digest algo, const u8 *data,
+                   unsigned int len, u8 *out)
+{
+	const struct digest_algorithm *alg = crypto_digest_by_id(algo);
+
+	if (!alg || !alg->hash)
+		return -1;
+	alg->hash(data, len, out);
+	return 0;
+}
+
+static inline int
 digest_module_update(struct digest *d, const u8 *data, unsigned int len)
 {
 	if (!d->module)
@@ -258,6 +271,14 @@ digest_module_init(struct digest *d, enum algorithm_digest algo)
 	(void)algo;
 	d->algo = (enum algorithm_digest)0;
 	d->module = NULL;
+	return -1;
+}
+
+static inline int
+digest_module_hash(enum algorithm_digest algo, const u8 *data,
+                   unsigned int len, u8 *out)
+{
+	(void)algo; (void)data; (void)len; (void)out;
 	return -1;
 }
 
@@ -393,6 +414,165 @@ digest_final(struct digest *d, u8 *out)
 #endif
 	default: return digest_module_final(d, out);
 	}
+}
+
+/*
+ * The calls that are given a struct digest_algorithm. @_call is given each
+ * digest that is built in: its id and name, its context, the sizes, and its
+ * functions, the first of them written over c.
+ */
+#ifdef HAVE_DIGEST_SHA1_BUILT_IN
+#define __DIGEST_SHA1_CASES(_call) \
+	_call(ALGORITHM_SHA1_160, "sha1-160", struct sha1, SHA1_DIGEST_SIZE, \
+	      SHA1_BLOCK_SIZE, arch_sha1_160_init(c), \
+	      arch_sha1_160_update, arch_sha1_160_final)
+#else
+#define __DIGEST_SHA1_CASES(_call)
+#endif
+#ifdef HAVE_DIGEST_SHA2_BUILT_IN
+#define __DIGEST_SHA2_CASES(_call) \
+	_call(ALGORITHM_SHA2_224, "sha2-224", struct sha256, SHA224_DIGEST_SIZE, \
+	      SHA224_BLOCK_SIZE, arch_sha2_224_init(c), \
+	      arch_sha2_256_update, arch_sha2_224_final) \
+	_call(ALGORITHM_SHA2_256, "sha2-256", struct sha256, SHA256_DIGEST_SIZE, \
+	      SHA256_BLOCK_SIZE, arch_sha2_256_init(c), \
+	      arch_sha2_256_update, arch_sha2_256_final) \
+	_call(ALGORITHM_SHA2_384, "sha2-384", struct sha512, SHA384_DIGEST_SIZE, \
+	      SHA384_BLOCK_SIZE, arch_sha2_384_init(c), \
+	      arch_sha2_512_update, arch_sha2_384_final) \
+	_call(ALGORITHM_SHA2_512, "sha2-512", struct sha512, SHA512_DIGEST_SIZE, \
+	      SHA512_BLOCK_SIZE, arch_sha2_512_init(c), \
+	      arch_sha2_512_update, arch_sha2_512_final)
+#else
+#define __DIGEST_SHA2_CASES(_call)
+#endif
+#ifdef HAVE_DIGEST_SHA3_BUILT_IN
+#define __DIGEST_SHA3_CASES(_call) \
+	_call(ALGORITHM_SHA3_224, "sha3-224", struct sha3, SHA3_224_DIGEST_SIZE, \
+	      SHA3_224_BLOCK_SIZE, arch_sha3_init(c, SHA3_224_DIGEST_SIZE), \
+	      arch_sha3_256_update, arch_sha3_256_final) \
+	_call(ALGORITHM_SHA3_256, "sha3-256", struct sha3, SHA3_256_DIGEST_SIZE, \
+	      SHA3_256_BLOCK_SIZE, arch_sha3_init(c, SHA3_256_DIGEST_SIZE), \
+	      arch_sha3_256_update, arch_sha3_256_final) \
+	_call(ALGORITHM_SHA3_384, "sha3-384", struct sha3, SHA3_384_DIGEST_SIZE, \
+	      SHA3_384_BLOCK_SIZE, arch_sha3_init(c, SHA3_384_DIGEST_SIZE), \
+	      arch_sha3_256_update, arch_sha3_256_final) \
+	_call(ALGORITHM_SHA3_512, "sha3-512", struct sha3, SHA3_512_DIGEST_SIZE, \
+	      SHA3_512_BLOCK_SIZE, arch_sha3_init(c, SHA3_512_DIGEST_SIZE), \
+	      arch_sha3_256_update, arch_sha3_256_final)
+#else
+#define __DIGEST_SHA3_CASES(_call)
+#endif
+#ifdef HAVE_DIGEST_MD5_BUILT_IN
+#define __DIGEST_MD5_CASES(_call) \
+	_call(ALGORITHM_MD5, "md5", struct md5, MD5_DIGEST_SIZE, \
+	      MD5_BLOCK_SIZE, arch_md5_init(c), \
+	      arch_md5_update, arch_md5_final)
+#else
+#define __DIGEST_MD5_CASES(_call)
+#endif
+#ifdef HAVE_DIGEST_SM3_BUILT_IN
+#define __DIGEST_SM3_CASES(_call) \
+	_call(ALGORITHM_SM3, "sm3", struct sm3, SM3_DIGEST_SIZE, \
+	      SM3_BLOCK_SIZE, arch_sm3_init(c), \
+	      arch_sm3_update, arch_sm3_final)
+#else
+#define __DIGEST_SM3_CASES(_call)
+#endif
+#define __DIGEST_CASES(_call) \
+	__DIGEST_SHA1_CASES(_call) \
+	__DIGEST_SHA2_CASES(_call) \
+	__DIGEST_SHA3_CASES(_call) \
+	__DIGEST_MD5_CASES(_call) \
+	__DIGEST_SM3_CASES(_call)
+
+#ifndef CONFIG_MODULES
+/*
+ * Nothing can be loaded and there is no registry: what the build has is all
+ * there is to find, and a structure says which it is and of what sizes. It has
+ * no functions, for nothing would call them.
+ */
+static inline struct digest_algorithm *
+digest_built_in_by_id(unsigned int id)
+{
+#define __DIGEST_CALL(_id, _name, _type, _size, _blk, _init, _update, _final) \
+	case _id: { \
+		static const struct digest_algorithm algorithm = { \
+			.msg_size = _size, \
+			.blk_size = _blk, \
+			.mac_size = _size, \
+			.ctx_size = sizeof(_type), \
+			.name = _name, \
+			.desc = _name, \
+			.id = _id, \
+			.built_in = 1, \
+		}; \
+		return (struct digest_algorithm *)&algorithm; \
+	}
+	switch (id) {
+	__DIGEST_CASES(__DIGEST_CALL)
+	default: return NULL;
+	}
+#undef __DIGEST_CALL
+}
+#define crypto_digest_by_id(_id) digest_built_in_by_id(_id)
+#define crypto_digest_get(_id) digest_built_in_by_id(_id)
+#define crypto_digest_put(_alg) ((void)(_alg))
+#endif
+
+static inline int
+crypto_digest_hash(const struct digest_algorithm *algo, const u8 *data,
+                   unsigned int len, u8 *out)
+{
+#define __DIGEST_CALL(_id, _name, _type, _size, _blk, _init, _update, _final) \
+	case _id: { \
+		_type context, *c = &context; \
+		_init; \
+		_update(c, data, len); \
+		_final(c, out); \
+		return 0; \
+	}
+	switch (__CRYPTO_BUILT_IN(algo, id)) {
+	__DIGEST_CASES(__DIGEST_CALL)
+	default: break;
+	}
+#undef __DIGEST_CALL
+#ifdef CONFIG_MODULES
+	if (algo && algo->hash) {
+		algo->hash(data, len, out);
+		return 0;
+	}
+#endif
+	return -1;
+}
+
+static inline int
+crypto_digest_init(struct digest *d, const struct digest_algorithm *algo)
+{
+	d->module = NULL;
+#define __DIGEST_CALL(_id, _name, _type, _size, _blk, _init, _update, _final) \
+	case _id: { \
+		_type *c = (_type *)d->data; \
+		d->algo = _id; \
+		_init; \
+		return 0; \
+	}
+	switch (__CRYPTO_BUILT_IN(algo, id)) {
+	__DIGEST_CASES(__DIGEST_CALL)
+	default: break;
+	}
+#undef __DIGEST_CALL
+	/* not one of the cases of digest_update() and digest_final(), also
+	 * where a digest of this id is built in beside the one that is given */
+	d->algo = (enum algorithm_digest)0;
+#ifdef CONFIG_MODULES
+	if (algo && algo->init && algo->ctx_size <= sizeof(d->data)) {
+		d->module = algo;
+		algo->init(d);
+		return 0;
+	}
+#endif
+	return -1;
 }
 
 /*

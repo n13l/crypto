@@ -52,10 +52,31 @@
  * program was compiled. That is the whole of what built in means, and a
  * program that wants the choice made while it runs asks the registry.
  *
- * The calls by id - digest_init(), group_keygen() and the like - are both:
- * a switch over what is built in, bound like any call by name, and for an id
- * the build does not have, the registry. Where nothing can be loaded there is
- * no such id, and no pointer in them.
+ * A caller that only wants the algorithm need not know which of the two it is.
+ * It is given the structure, and the calls take that:
+ *
+ *   crypto_digest_hash(crypto_digest_by_id(ALGORITHM_SHA2_256), msg, len, out);
+ *
+ * Of what is built in the structure is not a way to call but a name: the call
+ * is a switch over the id in it, bound like any call by name, and uses none of
+ * its functions. Of what was loaded it is the functions, and they are called.
+ * Where nothing can be loaded the structures are constants without functions,
+ * crypto_<family>_by_id() is a switch over them in place of the registry, and
+ * there is no call through a pointer at all.
+ *
+ *   crypto_digest_hash(), crypto_digest_init()        a digest
+ *   crypto_hmac(), hmac_init()                        an HMAC
+ *   crypto_hkdf(), _extract(), _expand()              an HKDF and its steps
+ *   crypto_prf()                                      a PRF
+ *   crypto_cipher_encrypt(), _decrypt(), cipher_init()   a cipher
+ *   crypto_group_keygen(), _derive(), _encaps()       a group
+ *
+ * They return -1 for NULL, which is what by_id answers for an algorithm that is
+ * neither built in nor registered. digest_init(), group_keygen() and their like
+ * take the id itself: what is built in, or else what was loaded. A cipher is
+ * keyed by the same rules whichever it is, which are stricter than those of
+ * its functions (modules/cipher/registry.h). ML-KEM by itself is only ever
+ * built in, and has no id: as a key exchange it is part of a group.
  *
  * A context belongs to the implementation that began it: two implementations
  * of one algorithm keep their state differently, and the second cannot go on
@@ -116,6 +137,9 @@ enum crypto_priority {
  *
  * get, put: the same, held. What is held is not unloaded by
  * crypto_module_unload() until it is put back, once for every get.
+ *
+ * Of these only by_id, get and put are there in a build without modules (the
+ * groups have all six in any build), and what they answer is what is built in.
  *
  * enum: every registered implementation, also those a lookup would pass
  * over, until fn answers other than 0. They come in the order they

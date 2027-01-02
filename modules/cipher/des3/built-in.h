@@ -8,6 +8,7 @@
 /* Built as a separate object in both modes, like the table-based AES beside
  * it; the built-in interface is the free-function API of the header. */
 #include <crypto/cipher/des3.h>
+#include <modules/cipher/des3/keyed.h>
 
 #endif
 

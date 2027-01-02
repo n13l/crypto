@@ -15,6 +15,10 @@ test_aes(void **state)
 	check_cbc("aes-256-cbc");
 	check_aead("aes-128-gcm");
 	check_aead("aes-256-gcm");
+	check_aead("aes-128-ccm");
+	check_aead("aes-256-ccm");
+	check_aead("aes-128-ccm-8");
+	check_aead("aes-256-ccm-8");
 }
 
 static void

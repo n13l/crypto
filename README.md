@@ -58,8 +58,9 @@ sha1_160_init(&c);
 sha1_160_update(&c, msg, len);
 sha1_160_final(&c, out);
 
-struct digest d;                        /* any digest of the build, by id */
-digest_init(&d, ALGORITHM_SHA2_256);
+/* or by the structure that an id finds */
+crypto_digest_hash(crypto_digest_by_id(ALGORITHM_SHA2_256), msg, len, out);
+crypto_hmac(crypto_hmac_by_id(HMAC_SHA256), key, key_len, msg, len, mac, mac_len);
 
 x25519_keygen(priv, pub);               /* a group, by name */
 group_derive(GROUP_X25519, priv, peer, 32, secret);    /* or by code point */
@@ -67,8 +68,9 @@ group_derive(GROUP_X25519, priv, peer, 32, secret);    /* or by code point */
 
 - The call is bound where it is written: a direct call, or the body itself
   when optimizing for speed. No pointer to a function is loaded or called.
-- By id it is a `switch` over the algorithms of the build, which a constant id
-  folds to the one case.
+- Given a structure, the call is a `switch` over the id in it and uses none of
+  its functions. Where nothing can be loaded it has none: it is a constant, and
+  a constant id folds to the one case.
 - What is built over another algorithm calls it the same way: HMAC its
   digest, a hybrid group its curve and its ML-KEM.
 - One implementation of an algorithm is built in. A second one that is `=y`
@@ -85,17 +87,64 @@ A module is a shared object with nothing in it to name, so it describes what
 it has in a structure of function pointers (`struct digest_algorithm`,
 `struct hmac_algorithm`, `struct hkdf_algorithm`, `struct prf_algorithm`,
 `struct cipher_algorithm`, `struct group_algorithm`) and registers it. A
-caller asks the family's registry and calls through the answer:
+caller does not see that. It asks for the algorithm and passes on what it is
+given, and the calls are the same ones: of a built-in structure they use the id,
+and of a loaded one its functions.
 
 ```c
 struct crypto_module *mod;
 int rc = crypto_module_load("/path/sha2-aws-armv8.so", &mod);
 
-struct digest_algorithm *sha = crypto_digest_get(ALGORITHM_SHA2_256);
-sha->hash(msg, len, out);
-crypto_digest_put(sha);
+/* now the module's; before, and after it is unloaded, the built-in one or NULL */
+const struct digest_algorithm *sha = crypto_digest_by_id(ALGORITHM_SHA2_256);
 
-rc = crypto_module_unload(mod);         /* -CRYPTO_E_BUSY while it is held */
+rc = crypto_digest_hash(sha, msg, len, out);
+rc = crypto_module_unload(mod);
+```
+
+| Given the structure | Built in it is |
+|---|---|
+| `crypto_digest_hash(algo, ...)` | `sha256_init()`, `_update()`, `_final()` |
+| `crypto_digest_init(d, algo)`, `digest_update()`, `digest_final()` | the same, in parts |
+| `crypto_hmac(algo, ...)` | `hmac_sha256(...)` |
+| `hmac_init(c, algo, ...)`, `hmac_update()`, `hmac_final()` | the same, in parts |
+| `crypto_hkdf(algo, ...)`, `_extract`, `_expand` | `hkdf_sha256(...)` and its steps |
+| `crypto_prf(algo, ...)` | `prf_sha256(...)` |
+| `crypto_cipher_encrypt(algo, ...)`, `crypto_cipher_decrypt(algo, ...)` | `aes_gcm_encrypt_aad(...)` and so on |
+| `cipher_init(c, algo, ...)`, `cipher_set_iv()`, `cipher_encrypt()`, `cipher_decrypt()` | the same, keyed once |
+| `crypto_group_keygen(algo, ...)`, `_derive`, `_encaps` | `x25519_keygen(...)` and so on |
+
+They return -1 for `NULL`, which is the answer of `crypto_<family>_by_id()` for
+an algorithm that is neither built in nor loaded. `digest_init()` and
+`group_keygen()` with its like take the id itself and prefer what is built in.
+
+A cipher is found by `crypto_cipher_mkid(C_AES256, M_CCM8, C_DIALECT_NONE)`, a
+cipher and a mode, and all of them are called alike:
+
+```c
+const struct cipher_algorithm *gcm = crypto_cipher_by_id(
+        crypto_cipher_mkid(C_AES128, M_GCM, C_DIALECT_NONE));
+
+crypto_cipher_encrypt(gcm, key, 16, iv, 12, aad, aad_len, msg, len,
+                      out, &out_len);
+```
+
+The tag of an AEAD follows the ciphertext, and associated data given to a cipher
+that has no use for it is refused. So are a key or an IV of the wrong size, a
+length that is not whole blocks in CBC, a second message encrypted under one
+nonce in the same context, and a tag that does not match. One call cannot know
+what another was given: with `crypto_cipher_encrypt()` a nonce that is not used
+twice is the caller's to see to.
+
+`crypto_digest_by_id()` is a look and holds nothing. A program that unloads a
+module while other threads may be computing with it holds the algorithm for as
+long as they do:
+
+```c
+struct digest_algorithm *sha = crypto_digest_get(ALGORITHM_SHA2_256);
+rc = crypto_digest_hash(sha, msg, len, out);
+crypto_digest_put(sha);                 /* until then unloading is refused,
+                                           -CRYPTO_E_BUSY */
 ```
 
 - Every family has the same six calls: `crypto_<family>_register`,
@@ -110,8 +159,6 @@ rc = crypto_module_unload(mod);         /* -CRYPTO_E_BUSY while it is held */
   not unloaded under it. Loading the HMAC first answers `-CRYPTO_E_EMPTY`.
 - A module written for one kind of CPU registers only on that kind, and
   loading it elsewhere answers `-CRYPTO_E_EMPTY`.
-- `digest_init()`, `group_keygen()` and the other calls by id reach a loaded
-  algorithm too: what the build does not have is looked up in the registry.
 
 ### Both at once
 
@@ -122,8 +169,8 @@ in and load an accelerated one beside it:
   it is loaded, and the built-in one again when it is unloaded. Everything
   that dispatches follows: the HMAC, HKDF and PRF modules, and any caller that
   asks the registry.
-- A call that named SHA-1 when the program was compiled stays the built-in
-  code. That is what built in means; a program that wants the choice made
+- A call that named SHA-1 when the program was compiled, or that is given the
+  built-in structure, stays the built-in code. That is what built in means; a program that wants the choice made
   while it runs asks the registry.
 - A context is finished by the implementation that began it, whatever is
   loaded or unloaded meanwhile.

@@ -22,6 +22,7 @@
 #include <unistd.h>
 
 #include "cipher/registry.h"
+#include "cipher/by-id.h"
 
 #include <crypto/digest.h>
 #include <crypto/ecc.h>
@@ -567,6 +568,10 @@ test_digests(void **state)
 		assert_non_null(a->copy);
 		a->hash(data, sizeof(data), got);
 		same(a->name, a->desc, got, want, len);
+		memset(got, 0, sizeof(got));
+		assert_int_equal(crypto_digest_hash(a, data, sizeof(data),
+		                                    got), 0);
+		same(a->name, "by its structure", got, want, len);
 
 		/* the state survives .digest, and a copy goes its own way */
 		a->init(&d);
@@ -614,6 +619,10 @@ test_hmacs(void **state)
 		assert_true(a->ctx_size <= sizeof(c.data));
 		a->hmac(&c, data, 32, data, sizeof(data), got, len);
 		same(a->name, "one shot", got, want, len);
+		memset(got, 0, sizeof(got));
+		assert_int_equal(crypto_hmac(a, data, 32, data,
+		                             sizeof(data), got, len), 0);
+		same(a->name, "by its structure", got, want, len);
 		a->init(&c, data, 32);
 		a->update(&c, data, 5);
 		a->reinit(&c);
@@ -621,6 +630,15 @@ test_hmacs(void **state)
 		a->update(&c, data + 333, sizeof(data) - 333);
 		a->final(&c, got, len);
 		same(a->name, "in parts", got, want, len);
+		memset(got, 0, sizeof(got));
+		assert_int_equal(hmac_init(&c, a, data, 32), 0);
+		assert_int_equal(hmac_update(&c, data, 5), 0);
+		assert_int_equal(hmac_reinit(&c), 0);
+		assert_int_equal(hmac_update(&c, data, 333), 0);
+		assert_int_equal(hmac_update(&c, data + 333,
+		                             sizeof(data) - 333), 0);
+		assert_int_equal(hmac_final(&c, got, len), 0);
+		same(a->name, "by its structure in parts", got, want, len);
 	}
 	prefer_none(preferring);
 	}
@@ -640,6 +658,8 @@ test_hkdfs(void **state)
 	for (i = 0; i < nr_hkdf; i++) {
 		struct hkdf_algorithm *a = hkdfs[i];
 		u8 want[80], got[80], prk[64];
+		unsigned int prk_len = a->prk_size < sizeof(prk) ?
+		                       a->prk_size : sizeof(prk);
 		unsigned int len = wanted(want_hkdf, NR(want_hkdf), a->id,
 		                          a->name, want);
 
@@ -651,6 +671,19 @@ test_hkdfs(void **state)
 		assert_int_equal(a->expand(got, len, prk, a->prk_size,
 		                           data + 70, 10), 0);
 		same(a->name, "in two steps", got, want, len);
+		memset(got, 0, sizeof(got));
+		assert_int_equal(crypto_hkdf(a, got, len, data, 32,
+		                             data + 40, 20, data + 70, 10), 0);
+		same(a->name, "by its structure", got, want, len);
+		memset(got, 0, sizeof(got));
+		memset(prk, 0, sizeof(prk));
+		assert_int_equal(crypto_hkdf_extract(a, prk, prk_len,
+		                                     data + 40, 20, data, 32),
+		                 0);
+		assert_int_equal(crypto_hkdf_expand(a, got, len, prk,
+		                                    prk_len, data + 70, 10),
+		                 0);
+		same(a->name, "by its structure in two steps", got, want, len);
 	}
 	prefer_none(preferring);
 	}
@@ -677,6 +710,11 @@ test_prfs(void **state)
 		prfs[i]->derive(&c, data, 48, data + 60, 13, data + 100, 64,
 		                got, len);
 		same(prfs[i]->name, prfs[i]->desc, got, want, len);
+		memset(got, 0, sizeof(got));
+		assert_int_equal(crypto_prf(prfs[i], &c, data, 48,
+		                            data + 60, 13, data + 100, 64, got,
+		                            len), 0);
+		same(prfs[i]->name, "by its structure", got, want, len);
 	}
 	prefer_none(preferring);
 	}
@@ -847,6 +885,7 @@ check_ciphers(const char *path)
 			check_cbc(a->name);
 		sweep_cipher(a);
 	}
+	check_ciphers_by_id();
 }
 
 /* ---- coming and going -------------------------------------------------- */
@@ -1193,7 +1232,7 @@ test_built_in_and_loaded(void **state)
 	for (i = 0; i < nr_modules; i++) {
 		unsigned int id = digest_of(modules[i].path);
 		struct digest_algorithm *own, *best, *theirs = NULL;
-		struct digest d;
+		struct digest d, e;
 		u8 want[64], got[64];
 		unsigned int len;
 
@@ -1237,6 +1276,29 @@ test_built_in_and_loaded(void **state)
 		len = wanted(want_digest, NR(want_digest), id, own->name,
 		             want);
 		same(own->name, "digest_init()", got, want, len);
+
+		/* and by the structure it is the one that is given, two at
+		 * once of one id */
+		assert_int_equal(own->built_in, 1);
+		assert_int_equal(theirs->built_in, 0);
+		assert_int_equal(crypto_digest_init(&d, own), 0);
+		assert_int_equal(crypto_digest_init(&e, theirs), 0);
+		assert_null(d.module);
+		assert_ptr_equal(e.module, theirs);
+		assert_int_equal(digest_update(&d, data, 333), 0);
+		assert_int_equal(digest_update(&e, data, 444), 0);
+		assert_int_equal(digest_update(&d, data + 333,
+		                               sizeof(data) - 333), 0);
+		assert_int_equal(digest_update(&e, data + 444,
+		                               sizeof(data) - 444), 0);
+		assert_int_equal(digest_final(&d, got), 0);
+		same(own->name, "the built-in one's", got, want, len);
+		assert_int_equal(digest_final(&e, got), 0);
+		same(own->name, "the module's", got, want, len);
+		memset(got, 0, sizeof(got));
+		assert_int_equal(crypto_digest_hash(theirs, data, sizeof(data),
+		                                    got), 0);
+		same(own->name, "the module's hash", got, want, len);
 
 		/* gone, and the built-in one is the answer again */
 		unload(i);
@@ -1327,6 +1389,15 @@ test_groups_built_in_and_loaded(void **state)
 		              g->desc, g->priority, built ?
 		              "beside the one that is built in" :
 		              "and none built in");
+
+		/* by the module's own structure, both sides */
+		assert_int_equal(g->built_in, 0);
+		assert_int_equal(crypto_group_keygen(g, priv, pub), 0);
+		assert_int_equal(crypto_group_encaps(g, pub, g->public_key_size,
+		                                     share, theirs), 0);
+		assert_int_equal(crypto_group_derive(g, priv, share, resp,
+		                                     ours), 0);
+		same(g->name, "by its structure", ours, theirs, len);
 
 		/* one side by code point, the other by the module: a secret */
 		assert_int_equal(group_keygen(id, priv, pub), 0);
@@ -1522,6 +1593,189 @@ test_names_only(void **state)
 		skip();
 }
 
+static unsigned int hashed;
+
+static void
+count_hash(const u8 *in, unsigned int len, u8 *out)
+{
+	(void)in; (void)len;
+	out[0] = 0xa5;
+	hashed++;
+}
+
+/*
+ * What the calls do with the structure they are given: of a built-in one they
+ * use the id and none of the functions, and of any other the functions, also
+ * beside a digest of the same id that is built in.
+ */
+static void
+test_digest_structures(void **state)
+{
+	static struct digest_algorithm counts = {
+		.name = "counts", .desc = "what calls it",
+		.hash = count_hash, .priority = ~0u,
+	};
+	struct digest_algorithm *own, marked;
+	unsigned int id, len;
+	struct digest d;
+	u8 want[64], got[64];
+
+	(void)state;
+	assert_int_equal(registered_all(), built_in);
+	for (id = 1; id < ALGORITHM_DIGEST_LAST; id++) {
+		own = crypto_digest_by_id(id);
+		assert_int_equal(own && own->built_in, built_in_digest(id));
+		memset(got, 0, sizeof(got));
+		if (own && own->built_in) {
+			len = wanted(want_digest, NR(want_digest), id,
+			             "digest", want);
+			marked = *own;
+			marked.hash = count_hash;
+			marked.init = NULL;
+			marked.update = NULL;
+			marked.digest = NULL;
+			hashed = 0;
+			assert_int_equal(crypto_digest_hash(&marked, data,
+			                                    sizeof(data), got),
+			                 0);
+			same("built in", "by its id", got, want, len);
+			memset(got, 0, sizeof(got));
+			assert_int_equal(crypto_digest_init(&d, &marked), 0);
+			assert_null(d.module);
+			assert_int_equal(digest_update(&d, data, sizeof(data)),
+			                 0);
+			assert_int_equal(digest_final(&d, got), 0);
+			same("built in", "in parts", got, want, len);
+			assert_int_equal(hashed, 0);
+		} else {
+			assert_int_equal(crypto_digest_hash(own, data,
+			                                    sizeof(data), got),
+			                 -1);
+			assert_int_equal(crypto_digest_init(&d, own), -1);
+			assert_int_equal(digest_update(&d, data, 1), -1);
+			assert_int_equal(digest_final(&d, got), -1);
+			assert_int_equal(got[0], 0);
+		}
+
+		counts.id = id;
+		hashed = 0;
+		assert_int_equal(crypto_digest_register(&counts), 0);
+		assert_ptr_equal(crypto_digest_by_id(id), &counts);
+		assert_int_equal(counts.built_in, 0);
+		assert_int_equal(crypto_digest_hash(crypto_digest_by_id(id),
+		                                    data, sizeof(data), got),
+		                 0);
+		assert_int_equal(hashed, 1);
+		assert_int_equal(got[0], 0xa5);
+
+		/* one that registers from the program, and that the calls
+		 * have no case for: an HMAC over a digest that is loaded */
+		if (!built_in_digest(id)) {
+			counts.built_in = 1;
+			assert_int_equal(crypto_digest_hash(&counts, data,
+			                 sizeof(data), got), 0);
+			assert_int_equal(hashed, 2);
+			counts.built_in = 0;
+		}
+
+		/* an entry that has no such function is none to call */
+		counts.hash = NULL;
+		assert_int_equal(crypto_digest_hash(&counts, data, sizeof(data),
+		                                    got), -1);
+		assert_int_equal(crypto_digest_init(&d, &counts), -1);
+		counts.hash = count_hash;
+		assert_int_equal(crypto_digest_unregister(&counts), 0);
+	}
+}
+
+static int
+count_crypt(struct cipher *c, const u8 *aad, unsigned int aad_len,
+            const u8 *msg, unsigned int len, u8 *out, unsigned int *out_len)
+{
+	(void)c; (void)aad; (void)msg; (void)out;
+	assert_int_equal(aad_len, 13);
+	hashed++;
+	*out_len = len;
+	return 0;
+}
+
+static void
+no_init(struct cipher *c, const u8 *key, unsigned int key_len, const u8 *iv,
+        unsigned int iv_len, const u8 *mac, unsigned int mac_len)
+{
+	(void)key; (void)key_len; (void)iv; (void)iv_len;
+	(void)mac; (void)mac_len;
+	c->data[0] = 0;
+}
+
+/* the same of a cipher */
+static void
+test_cipher_structures(void **state)
+{
+	static struct cipher_algorithm counts = {
+		.name = "counts", .desc = "what calls it", .ctx_size = 1,
+		.type = C_TYPE_AEAD, .init = no_init, .priority = 1u << 20,
+	};
+	struct cipher_algorithm *own, marked;
+	unsigned int i, n;
+	struct cipher c;
+	u8 out[96], msg[64] = { 0 };
+
+	(void)state;
+	assert_int_equal(registered_all(), built_in);
+	check_ciphers_by_id();
+	for (i = 0; i < NR(cipher_kats); i++) {
+		const struct cipher_kat *k = &cipher_kats[i];
+
+		own = cipher_of(k);
+		hashed = 0;
+		if (own) {
+			/* nothing was loaded, and so it is built in */
+			assert_int_equal(own->built_in, 1);
+			marked = *own;
+			marked.init = NULL;
+			marked.set_iv = NULL;
+			marked.encrypt_aad = marked.decrypt_aad = count_crypt;
+			check_cipher(k, &marked);
+			assert_int_equal(hashed, 0);
+		}
+		counts.id = k->cipher;
+		counts.mode = k->mode;
+		counts.encrypt_aad = counts.decrypt_aad = count_crypt;
+		assert_int_equal(crypto_cipher_register(&counts), 0);
+		assert_ptr_equal(cipher_of(k), &counts);
+		assert_int_equal(crypto_cipher_encrypt(&counts, rkey, 16, riv,
+		                 12, kat_aad, 13, msg, 21, out, &n), 0);
+		assert_int_equal(n, 21);
+		assert_int_equal(crypto_cipher_decrypt(&counts, rkey, 16, riv,
+		                 12, kat_aad, 13, msg, 21, out, &n), 0);
+		assert_int_equal(cipher_init(&c, &counts, rkey, 16, riv, 12),
+		                 0);
+		assert_ptr_equal(c.algorithm, &counts);
+		assert_int_equal(cipher_encrypt(&c, kat_aad, 13, msg, 5, out,
+		                                &n), 0);
+		assert_int_equal(cipher_decrypt(&c, kat_aad, 13, msg, 5, out,
+		                                &n), 0);
+		assert_int_equal(hashed, 4);
+		/* it has no such function, which is not called */
+		assert_int_equal(cipher_set_iv(&c, riv, 12), -1);
+
+		/* without the two there is nothing to compute with, nor
+		 * where it asks for more room than there is */
+		counts.encrypt_aad = NULL;
+		check_cipher(k, &counts);
+		counts.encrypt_aad = count_crypt;
+		counts.ctx_size = CIPHER_CTXT_SIZE_MAX + 1;
+		check_cipher(k, &counts);
+		counts.ctx_size = 1;
+		assert_int_equal(hashed, 4);
+		assert_int_equal(crypto_cipher_unregister(&counts), 0);
+		assert_ptr_equal(cipher_of(k), own);
+		if (own)
+			check_cipher(k, own);
+	}
+}
+
 /*
  * A host that opens a module itself, with dlopen() and no loader: the module
  * registers all the same, and when it is closed its own destructors withdraw
@@ -1628,6 +1882,8 @@ main(void)
 		cmocka_unit_test(test_groups_built_in_and_loaded),
 		cmocka_unit_test(test_context),
 		cmocka_unit_test(test_names_only),
+		cmocka_unit_test(test_digest_structures),
+		cmocka_unit_test(test_cipher_structures),
 		cmocka_unit_test(test_dlopen),
 		cmocka_unit_test(test_cycles),
 	};

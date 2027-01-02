@@ -42,8 +42,6 @@ by_name(const char *name)
 	return NULL;
 }
 
-static const u8 rkey[32] = { 1, 2, 3, 4 }, riv[16] = { 5, 6, 7, 8 };
-
 /* what an entry writes and reports when it is asked to encrypt |len| bytes */
 static unsigned int
 seal(struct cipher_algorithm *a, struct cipher *c, unsigned int len, u8 *out)
@@ -147,6 +145,10 @@ check_known_answers(void)
 		a->init(&c, rkey, a->key_size, riv, a->iv_size, NULL, 0);
 		assert_int_equal(seal(a, &c, len, out), want_len);
 		assert_memory_equal(out, want, want_len);
+		assert_non_null(a->encrypt_aad);
+		assert_non_null(a->decrypt_aad);
+		assert_int_equal(a->id, cipher_kats[k].cipher);
+		assert_int_equal(a->mode, cipher_kats[k].mode);
 		a->init(&c, rkey, a->key_size, riv, a->iv_size, NULL, 0);
 		a->decrypt(&c, want, want_len, back, &n);
 		assert_int_equal(n, len);
@@ -159,24 +161,24 @@ static void _unused
 check_aead(const char *name)
 {
 	struct cipher_algorithm *a = by_name(name);
-	unsigned int kl = a->key_size, n;
+	unsigned int kl = a->key_size, all = 21 + a->mac_size, n;
 	struct cipher c;
 	u8 ref[128], back[128], long_iv[17] = { 0 };
 
 	a->init(&c, rkey, kl, riv, 12, NULL, 0);
-	assert_int_equal(seal(a, &c, 21, ref), 37);
-	a->decrypt(&c, ref, 37, back, &n);
+	assert_int_equal(seal(a, &c, 21, ref), all);
+	a->decrypt(&c, ref, all, back, &n);
 	assert_int_equal(n, 21);
 
 	/* a nonce encrypts once, whatever the key, but still decrypts */
 	refused(a, &c, 21);
 	a->set_key(&c, rkey, kl);
 	refused(a, &c, 21);
-	a->decrypt(&c, ref, 37, back, &n);
+	a->decrypt(&c, ref, all, back, &n);
 	assert_int_equal(n, 21);
 	a->set_iv(&c, riv + 1, 12);
-	assert_int_equal(seal(a, &c, 21, back), 37);
-	assert_memory_not_equal(back, ref, 37);
+	assert_int_equal(seal(a, &c, 21, back), all);
+	assert_memory_not_equal(back, ref, all);
 	refused(a, &c, 21);
 
 	a->init(&c, rkey, kl, NULL, 0, NULL, 0);

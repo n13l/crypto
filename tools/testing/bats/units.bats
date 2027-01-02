@@ -236,8 +236,8 @@ probes() {
     [ -n "$(probes "${bin}" main)" ] || skip "no objdump that reads this build"
     [ -n "$(probes "${bin}" dispatch_)" ] || skip "nothing can be loaded: there is no dispatch"
 
-    # the check above holds of something: each of these probes is of an
-    # algorithm that would have to be loaded, and each calls through a pointer
+    # the check above holds of something: each of these probes may be given an
+    # algorithm that was loaded, and each has the call through its pointer
     found="$(indirect "${bin}" '^dispatch_')"
     [ "${found}" = "$(probes "${bin}" dispatch_ | sort -u)" ]
 }

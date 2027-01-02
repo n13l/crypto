@@ -32,6 +32,21 @@
 #error "include <crypto/module.h>"
 #endif
 
+/*
+ * What registers from the program itself is marked, and the calls that are
+ * given such a structure go by its id and not through its functions. Those are
+ * there for the modules that are loaded over it, which cannot name them.
+ */
+#ifdef MODULE
+#define __CRYPTO_MODULE_MARK(_alg) ((void)0)
+#else
+#define __CRYPTO_MODULE_MARK(_alg) ((_alg)->built_in = 1)
+#endif
+
+/* what the calls switch over: the id of what is built in, and 0 of the rest */
+#define __CRYPTO_BUILT_IN(_alg, _id) \
+	((_alg) && (_alg)->built_in ? (_alg)->_id : 0)
+
 #ifdef MODULE
 #define __CRYPTO_MODULE_EXIT(_order, _name, ...) \
 static void __attribute__((destructor(_order))) \
@@ -56,8 +71,10 @@ _name##_module_init(void) \
 \
 	if (!(_usable)) \
 		return; \
-	for (i = 0; i < (_count); i++) \
+	for (i = 0; i < (_count); i++) { \
+		__CRYPTO_MODULE_MARK(_at); \
 		crypto_##_family##_register(_at); \
+	} \
 } \
 __CRYPTO_MODULE_EXIT(_order, _name, \
 	unsigned int i = (_count); \

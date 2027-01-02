@@ -58,9 +58,9 @@ struct digest_algorithm;
 
 /*
  * A digest in progress, of any algorithm: data is the implementation's own
- * context, struct sha512 and the rest. algo and module are digest_init()'s,
- * which algorithm this is and, where that is not built in, the
- * implementation that began it and has to finish it.
+ * context, struct sha512 and the rest. algo and module are for the init that
+ * began it: which algorithm this is, and where it is not the built-in one, the
+ * implementation that has to finish it.
  */
 struct digest {
 	u8 data[DIGEST_CTXT_SIZE_MAX] _align_max;
@@ -94,6 +94,7 @@ struct digest_algorithm {
 	void (*hash)(const u8 *, unsigned int, u8 *);
 	const u8 *(*zero)(void);
 	unsigned int priority;		/* enum crypto_priority             */
+	unsigned int built_in;		/* set as it registers, not by hand */
 };
 
 typedef int (*fn_digest_enum)(struct digest_algorithm *);
@@ -125,8 +126,35 @@ void crypto_digest_enum(fn_digest_enum fn);
  * defines __CRYPTO_DIGEST_MODULE__ and gets the contexts and none of the calls.
  */
 
+#ifndef __CRYPTO_DIGEST_MODULE__
 /*
- * A digest by its id:
+ * A digest by its structure, which crypto_digest_by_id() finds:
+ *
+ *   crypto_digest_hash(crypto_digest_by_id(ALGORITHM_SHA2_256), msg, len, out);
+ *
+ * What is built in is called directly, by a switch over the id in @algo and
+ * through none of its functions: in a build that loads nothing there are none,
+ * and a constant id leaves the one call. What was loaded is called through the
+ * functions it registered.
+ *
+ * 0, or -1 with nothing written where @algo is NULL or cannot compute.
+ */
+static inline int
+crypto_digest_hash(const struct digest_algorithm *algo, const u8 *data,
+                   unsigned int len, u8 *out);
+
+/*
+ * The same for data that comes in parts: digest_update() and digest_final()
+ * below go on with it, and fail after an init that did. It is finished by the
+ * implementation that began it, whatever is loaded after.
+ */
+static inline int
+crypto_digest_init(struct digest *d, const struct digest_algorithm *algo);
+#endif
+
+/*
+ * A digest by its id alone, for data that comes in parts. What is built in goes
+ * before what was loaded: there is no choice in an id.
  *
  *   int digest_available(enum algorithm_digest algo);
  *   int digest_init(struct digest *d, enum algorithm_digest algo);
@@ -134,7 +162,7 @@ void crypto_digest_enum(fn_digest_enum fn);
  *   int digest_final(struct digest *d, u8 *out);
  *
  * digest_available() is whether @algo can be computed: built in, or registered
- * now. The other three are a switch over the *dense* enum algorithm_digest
+ * now. The last three are a switch over the *dense* enum algorithm_digest
  * (values 1..11), with a case for every digest the build has. Density lets the
  * compiler pick the best lowering and fully inline it -- no function-pointer
  * call. On some targets that is an indexed jump table (bounds check + one
@@ -148,20 +176,21 @@ void crypto_digest_enum(fn_digest_enum fn);
  * registry: an implementation that was loaded is called through its
  * structure, and where nothing can be loaded there is none.
  *
- * These three return 0, or -1 for an algorithm that is neither built in nor
- * registered (see digest_available()). An init that fails leaves the context
- * without one, so the update and the final after it fail too, and |out| is
- * not written.
+ * All but digest_available() return 0, or -1 for an algorithm that is neither
+ * built in nor registered. An init that fails leaves the context without one,
+ * so the update and the final after it fail too, and |out| is not written.
  *
  * A context is finished by the implementation that began it. Built in that is
  * the one there is; loaded it is the one the registry answered when
- * digest_init() asked, whatever is loaded or withdrawn after.
+ * digest_init() asked, whatever is loaded or withdrawn after. None of these
+ * holds the module they run: a program that unloads while other threads
+ * compute holds it itself, crypto_digest_get().
  *
  * So where modules can be loaded digest_update() and digest_final() keep the
  * registry's case whatever digest_init() was given: they are handed a
  * context, and any context may be one a module began. What is built in still
  * runs through none of it, but the case is there. The calls that have no
- * such case in any build are the ones that name their digest, above: they
+ * such case in any build are the ones that name their digest, above, which
  * take that digest's own context.
  */
 

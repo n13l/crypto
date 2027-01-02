@@ -52,6 +52,7 @@ struct hkdf_algorithm {
 	hkdf_expand_fn expand;
 	hkdf_fn hkdf;
 	unsigned int priority;		/* enum crypto_priority             */
+	unsigned int built_in;		/* set as it registers, not by hand */
 };
 
 typedef int (*fn_hkdf_enum)(struct hkdf_algorithm *);
@@ -63,6 +64,29 @@ struct hkdf_algorithm *crypto_hkdf_by_id(unsigned int id);
 struct hkdf_algorithm *crypto_hkdf_get(unsigned int id);
 void crypto_hkdf_put(struct hkdf_algorithm *alg);
 void crypto_hkdf_enum(fn_hkdf_enum fn);
+
+#ifndef __CRYPTO_HKDF_MODULE__
+/*
+ * HKDF and its two steps, by the one that crypto_hkdf_by_id() finds. What is
+ * built in is called directly, by a switch over the id in @algo; what was
+ * loaded through the functions it registered. 0, or -1 with nothing written
+ * where @algo is NULL or cannot compute, and for more than 255 blocks of
+ * output.
+ */
+static inline int
+crypto_hkdf_extract(const struct hkdf_algorithm *algo, u8 *prk,
+                    unsigned int prk_len, const u8 *salt,
+                    unsigned int salt_len, const u8 *ikm, unsigned int ikm_len);
+static inline int
+crypto_hkdf_expand(const struct hkdf_algorithm *algo, u8 *out,
+                   unsigned int len, const u8 *prk, unsigned int prk_len,
+                   const u8 *info, unsigned int info_len);
+static inline int
+crypto_hkdf(const struct hkdf_algorithm *algo, u8 *out, unsigned int len,
+            const u8 *ikm, unsigned int ikm_len,
+            const u8 *salt, unsigned int salt_len,
+            const u8 *info, unsigned int info_len);
+#endif
 
 /*
  * The compositions the build has, each with HAVE_HKDF_<FAMILY>_BUILT_IN

@@ -8,6 +8,7 @@
 /* ChaCha20-Poly1305 is always built as separate objects; the built-in
  * interface is the free-function API below. */
 #include <crypto/cipher/chachapoly.h>
+#include <modules/cipher/chacha/keyed.h>
 
 #endif
 

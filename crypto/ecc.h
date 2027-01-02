@@ -138,6 +138,7 @@ struct group_algorithm {
 	fn_group_encaps encaps;		/* responder side of a KEM group   */
 	unsigned int response_size;	/* responder's key_share, 0: same  */
 	unsigned int priority;		/* enum crypto_priority            */
+	unsigned int built_in;		/* set as it registers, not by hand */
 };
 
 /* the responder's key_share length */
@@ -146,6 +147,21 @@ crypto_group_response_size(const struct group_algorithm *g)
 {
 	return g->response_size ? g->response_size : g->public_key_size;
 }
+
+/*
+ * The three computations of a group that crypto_group_by_id() finds. What is
+ * built in is called directly, by a switch over the id in @g; what was loaded
+ * through its functions. They return 0, or -1 also where @g is NULL or only
+ * identifies its group. The first two are keygen and derive, above.
+ *
+ * In a build that loads nothing the groups of the build are all they compute
+ * with: functions that a host registered itself are the host's to call.
+ */
+static inline int
+crypto_group_keygen(const struct group_algorithm *g, u8 *priv, u8 *pub);
+static inline int
+crypto_group_derive(const struct group_algorithm *g, const u8 *priv,
+                    const u8 *peer, unsigned int peer_len, u8 *ss);
 
 /*
  * Answer the initiator's key_share @peer: our key_share into @share

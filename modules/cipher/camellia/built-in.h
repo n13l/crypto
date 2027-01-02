@@ -8,6 +8,7 @@
 /* Built as separate objects in both modes; the built-in interface is the
  * free-function API of the header. */
 #include <crypto/cipher/camellia.h>
+#include <modules/cipher/camellia/keyed.h>
 
 #endif
 

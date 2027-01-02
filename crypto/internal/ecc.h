@@ -35,18 +35,27 @@
 /* the most private_key_size of a Diffie-Hellman group (P-521's 66 bytes) */
 #define GROUP_DH_PRIVATE_MAX 72
 
+#if !defined(MODULE) && defined(CONFIG_CRYPTO_GROUP)
+#define __CRYPTO_GROUP_BUILT_IN_READY__
+#include <modules/group/built-in.h>
+#undef __CRYPTO_GROUP_BUILT_IN_READY__
+#endif
+
+#ifdef CONFIG_MODULES
+/* the responder's side through the functions of a group that was loaded */
 static inline int
-crypto_group_encaps(const struct group_algorithm *g, const u8 *peer,
-                    unsigned int peer_len, u8 *share, u8 *ss)
+group_encaps_through(const struct group_algorithm *g, const u8 *peer,
+                     unsigned int peer_len, u8 *share, u8 *ss)
 {
 	u8 priv[GROUP_DH_PRIVATE_MAX];
 	volatile u8 *wipe = priv;
 	unsigned int i;
 	int rc;
 
-	if (g->encaps)
+	if (g && g->encaps)
 		return g->encaps(g, peer, peer_len, share, ss);
-	if (!g->keygen || !g->derive || g->private_key_size > sizeof(priv))
+	if (!g || !g->keygen || !g->derive ||
+	    g->private_key_size > sizeof(priv))
 		return -1;
 	rc = g->keygen(g, priv, share);
 	if (!rc)
@@ -56,13 +65,6 @@ crypto_group_encaps(const struct group_algorithm *g, const u8 *peer,
 	return rc;
 }
 
-#if !defined(MODULE) && defined(CONFIG_CRYPTO_GROUP)
-#define __CRYPTO_GROUP_BUILT_IN_READY__
-#include <modules/group/built-in.h>
-#undef __CRYPTO_GROUP_BUILT_IN_READY__
-#endif
-
-#ifdef CONFIG_MODULES
 static inline int
 group_module_available(unsigned int id)
 {
@@ -94,7 +96,7 @@ group_module_encaps(unsigned int id, const u8 *peer, unsigned int peer_len,
 {
 	const struct group_algorithm *g = crypto_group_by_id(id);
 
-	return g ? crypto_group_encaps(g, peer, peer_len, share, ss) : -1;
+	return group_encaps_through(g, peer, peer_len, share, ss);
 }
 #else
 static inline int
@@ -283,6 +285,67 @@ group_encaps(unsigned int id, const u8 *peer, unsigned int peer_len,
 	for (i = 0; i < sizeof(priv); i++)
 		wipe[i] = 0;
 	return rc;
+}
+
+/* whether @g is a group of the build: then the calls above have a case for it */
+static inline int
+group_built_in(const struct group_algorithm *g)
+{
+	unsigned int id = __CRYPTO_BUILT_IN(g, id);
+
+	switch (id) {
+#ifdef HAVE_GROUP_X25519MLKEM768_BUILT_IN
+	case GROUP_X25519MLKEM768:
+#endif
+#ifdef HAVE_GROUP_SECP256R1MLKEM768_BUILT_IN
+	case GROUP_SECP256R1MLKEM768:
+#endif
+#ifdef HAVE_GROUP_SECP384R1MLKEM1024_BUILT_IN
+	case GROUP_SECP384R1MLKEM1024:
+#endif
+	case GROUP_CAT_NONE:		/* no group: a label for the cases */
+		return id != GROUP_CAT_NONE;
+	default:
+		return group_built_in_dh(id);
+	}
+}
+
+static inline int
+crypto_group_keygen(const struct group_algorithm *g, u8 *priv, u8 *pub)
+{
+	if (group_built_in(g))
+		return group_keygen(g->id, priv, pub);
+#ifdef CONFIG_MODULES
+	if (g && g->keygen)
+		return g->keygen(g, priv, pub);
+#endif
+	return -1;
+}
+
+static inline int
+crypto_group_derive(const struct group_algorithm *g, const u8 *priv,
+                    const u8 *peer, unsigned int peer_len, u8 *ss)
+{
+	if (group_built_in(g))
+		return group_derive(g->id, priv, peer, peer_len, ss);
+#ifdef CONFIG_MODULES
+	if (g && g->derive)
+		return g->derive(g, priv, peer, peer_len, ss);
+#endif
+	return -1;
+}
+
+static inline int
+crypto_group_encaps(const struct group_algorithm *g, const u8 *peer,
+                    unsigned int peer_len, u8 *share, u8 *ss)
+{
+	if (group_built_in(g))
+		return group_encaps(g->id, peer, peer_len, share, ss);
+#ifdef CONFIG_MODULES
+	return group_encaps_through(g, peer, peer_len, share, ss);
+#else
+	return -1;
+#endif
 }
 
 #endif

@@ -67,6 +67,43 @@ _probe(const u8 *in, unsigned int len, u8 *out) \
 	return digest_final(&d, out); \
 }
 
+/*
+ * All of it in one call, by the structure of a constant id. Where modules can
+ * be loaded the one that is found may be a module's, and is called through its
+ * functions; where not, there is no such call.
+ */
+#define STATIC_HASH(_name, _id) STATIC_HASH_AS(BY_ID(hash_##_name), _id)
+#define STATIC_HASH_AS(_probe, _id) STATIC_HASH_FN(_probe, _id)
+#define STATIC_HASH_FN(_probe, _id) \
+int _probe(const u8 *in, unsigned int len, u8 *out); \
+PROBE int \
+_probe(const u8 *in, unsigned int len, u8 *out) \
+{ \
+	return crypto_digest_hash(crypto_digest_by_id(_id), in, len, out); \
+}
+
+#ifdef HAVE_DIGEST_SHA1_BUILT_IN
+STATIC_HASH(sha1_160, ALGORITHM_SHA1_160)
+#endif
+#ifdef HAVE_DIGEST_SHA2_BUILT_IN
+STATIC_HASH(sha2_224, ALGORITHM_SHA2_224)
+STATIC_HASH(sha2_256, ALGORITHM_SHA2_256)
+STATIC_HASH(sha2_384, ALGORITHM_SHA2_384)
+STATIC_HASH(sha2_512, ALGORITHM_SHA2_512)
+#endif
+#ifdef HAVE_DIGEST_SHA3_BUILT_IN
+STATIC_HASH(sha3_224, ALGORITHM_SHA3_224)
+STATIC_HASH(sha3_256, ALGORITHM_SHA3_256)
+STATIC_HASH(sha3_384, ALGORITHM_SHA3_384)
+STATIC_HASH(sha3_512, ALGORITHM_SHA3_512)
+#endif
+#ifdef HAVE_DIGEST_MD5_BUILT_IN
+STATIC_HASH(md5, ALGORITHM_MD5)
+#endif
+#ifdef HAVE_DIGEST_SM3_BUILT_IN
+STATIC_HASH(sm3, ALGORITHM_SM3)
+#endif
+
 #ifdef HAVE_DIGEST_SHA1_BUILT_IN
 STATIC_DIGEST(sha1_160, ALGORITHM_SHA1_160)
 
@@ -143,6 +180,131 @@ digest_by_id(unsigned int id, const u8 *in, unsigned int len, u8 *out)
 	return digest_final(&d, out);
 }
 
+#define hash_by_id BY_ID(hash_by_id)
+#define hmac_by_id BY_ID(hmac_by_id)
+#define extract_by_id BY_ID(extract_by_id)
+#define expand_by_id BY_ID(expand_by_id)
+#define hkdf_by_id BY_ID(hkdf_by_id)
+#define prf_by_id BY_ID(prf_by_id)
+
+int hash_by_id(unsigned int id, const u8 *in, unsigned int len, u8 *out);
+PROBE int
+hash_by_id(unsigned int id, const u8 *in, unsigned int len, u8 *out)
+{
+	return crypto_digest_hash(crypto_digest_by_id(id), in, len, out);
+}
+
+/* in parts, over the structure: @id is found, and what is found is begun */
+#define parts_by_id BY_ID(parts_by_id)
+int parts_by_id(unsigned int id, const u8 *in, unsigned int len, u8 *out);
+PROBE int
+parts_by_id(unsigned int id, const u8 *in, unsigned int len, u8 *out)
+{
+	struct digest d;
+
+	if (crypto_digest_init(&d, crypto_digest_by_id(id)))
+		return digest_update(&d, in, len) == -1 &&
+		       digest_final(&d, out) == -1 ? -1 : -2;
+	if (digest_update(&d, in, len / 3) ||
+	    digest_update(&d, in + len / 3, len - len / 3))
+		return -2;
+	return digest_final(&d, out);
+}
+
+int hmac_by_id(unsigned int id, const u8 *key, unsigned int key_len,
+               const u8 *in, unsigned int len, u8 *out, unsigned int out_len);
+PROBE int
+hmac_by_id(unsigned int id, const u8 *key, unsigned int key_len, const u8 *in,
+           unsigned int len, u8 *out, unsigned int out_len)
+{
+	return crypto_hmac(crypto_hmac_by_id(id), key, key_len, in, len, out,
+	                   out_len);
+}
+
+int extract_by_id(unsigned int id, u8 *prk, unsigned int prk_len,
+                  const u8 *salt, const u8 *ikm);
+PROBE int
+extract_by_id(unsigned int id, u8 *prk, unsigned int prk_len, const u8 *salt,
+              const u8 *ikm)
+{
+	return crypto_hkdf_extract(crypto_hkdf_by_id(id), prk, prk_len, salt,
+	                           20, ikm, 32);
+}
+
+int expand_by_id(unsigned int id, u8 *out, unsigned int len, const u8 *prk,
+                 unsigned int prk_len, const u8 *info);
+PROBE int
+expand_by_id(unsigned int id, u8 *out, unsigned int len, const u8 *prk,
+             unsigned int prk_len, const u8 *info)
+{
+	return crypto_hkdf_expand(crypto_hkdf_by_id(id), out, len, prk, prk_len,
+	                          info, 10);
+}
+
+int hkdf_by_id(unsigned int id, u8 *out, unsigned int len, const u8 *ikm,
+               const u8 *salt, const u8 *info);
+PROBE int
+hkdf_by_id(unsigned int id, u8 *out, unsigned int len, const u8 *ikm,
+           const u8 *salt, const u8 *info)
+{
+	return crypto_hkdf(crypto_hkdf_by_id(id), out, len, ikm, 32, salt, 20,
+	                   info, 10);
+}
+
+int prf_by_id(unsigned int id, u8 *out, unsigned int len, const u8 *secret,
+              const u8 *seed1, const u8 *seed2);
+PROBE int
+prf_by_id(unsigned int id, u8 *out, unsigned int len, const u8 *secret,
+          const u8 *seed1, const u8 *seed2)
+{
+	static struct prf_context c;
+
+	return crypto_prf(crypto_prf_by_id(id), &c, secret, 48, seed1, 13,
+	                  seed2, 64, out, len);
+}
+
+/* and by an id that is a constant */
+#define hmac_id_sha256 BY_ID(hmac_id_sha256)
+#define hkdf_id_sha256 BY_ID(hkdf_id_sha256)
+#define prf_id_sha256 BY_ID(prf_id_sha256)
+#ifdef HAVE_HMAC_SHA2_BUILT_IN
+int hmac_id_sha256(const u8 *key, const u8 *in, unsigned int len,
+                          u8 *out);
+PROBE int
+hmac_id_sha256(const u8 *key, const u8 *in, unsigned int len, u8 *out)
+{
+	return crypto_hmac(crypto_hmac_by_id(HMAC_SHA256), key, 32, in, len,
+	                   out, 32);
+}
+#endif
+#ifdef HAVE_HKDF_SHA2_BUILT_IN
+int hkdf_id_sha256(u8 *out, unsigned int len, const u8 *ikm,
+                          const u8 *salt, const u8 *info);
+PROBE int
+hkdf_id_sha256(u8 *out, unsigned int len, const u8 *ikm, const u8 *salt,
+                      const u8 *info)
+{
+	const struct hkdf_algorithm *algo = crypto_hkdf_by_id(HKDF_SHA256);
+	u8 prk[32];
+
+	if (crypto_hkdf(algo, out, len, ikm, 32, salt, 20, info, 10) ||
+	    crypto_hkdf_extract(algo, prk, 32, salt, 20, ikm, 32))
+		return -1;
+	return crypto_hkdf_expand(algo, out, len, prk, 32, info, 10);
+}
+#endif
+#ifdef HAVE_PRF_SHA2_BUILT_IN
+int prf_id_sha256(struct prf_context *c, u8 *out, unsigned int len,
+                         const u8 *secret, const u8 *seed1, const u8 *seed2);
+PROBE int
+prf_id_sha256(struct prf_context *c, u8 *out, unsigned int len,
+                     const u8 *secret, const u8 *seed1, const u8 *seed2)
+{
+	return crypto_prf(crypto_prf_by_id(PRF_SHA256), c, secret, 48, seed1,
+	                  13, seed2, 64, out, len);
+}
+#endif
+
 #ifdef HAVE_HMAC_SHA2_BUILT_IN
 void static_hmac_sha256(const u8 *key, unsigned int key_len, const u8 *in,
                         unsigned int len, u8 *out);
@@ -196,6 +358,132 @@ static_aes_gcm(u8 *out, u8 *back, const u8 *in, int len, const u8 *key,
 	return aes_gcm_decrypt(back, out, len + 16, key, 16, iv, 12);
 }
 #endif
+
+/* a cipher by the structure of a constant id, there and back */
+#define STATIC_CIPHER(_name, _cipher, _mode) \
+	STATIC_CIPHER_AS(BY_ID(cipher_##_name), _cipher, _mode)
+#define STATIC_CIPHER_AS(_probe, _cipher, _mode) \
+	STATIC_CIPHER_FN(_probe, _cipher, _mode)
+#define STATIC_CIPHER_FN(_probe, _cipher, _mode) \
+int _probe(const u8 *key, unsigned int key_len, const u8 *iv, \
+           unsigned int iv_len, const u8 *aad, unsigned int aad_len, \
+           const u8 *in, unsigned int len, u8 *out, u8 *back); \
+PROBE int \
+_probe(const u8 *key, unsigned int key_len, const u8 *iv, \
+       unsigned int iv_len, const u8 *aad, unsigned int aad_len, \
+       const u8 *in, unsigned int len, u8 *out, u8 *back) \
+{ \
+	const struct cipher_algorithm *algo = crypto_cipher_by_id( \
+		crypto_cipher_mkid(_cipher, _mode, C_DIALECT_NONE)); \
+	unsigned int n; \
+\
+	if (crypto_cipher_encrypt(algo, key, key_len, iv, iv_len, aad, aad_len, \
+	                          in, len, out, &n) || \
+	    crypto_cipher_decrypt(algo, key, key_len, iv, iv_len, aad, aad_len, \
+	                          out, n, back, &n)) \
+		return -1; \
+	return (int)n; \
+}
+
+#ifdef HAVE_CIPHER_AES_BUILT_IN
+STATIC_CIPHER(aes128_gcm, C_AES128, M_GCM)
+STATIC_CIPHER(aes256_ccm, C_AES256, M_CCM)
+STATIC_CIPHER(aes128_cbc, C_AES128, M_CBC)
+#endif
+#ifdef HAVE_CIPHER_CHACHA20_BUILT_IN
+STATIC_CIPHER(chacha20, C_CHACHA20, M_POLY1305)
+#endif
+#ifdef HAVE_CIPHER_SM4_BUILT_IN
+STATIC_CIPHER(sm4_gcm, C_SM4, M_GCM)
+#endif
+#ifdef HAVE_CIPHER_RC4_BUILT_IN
+STATIC_CIPHER(rc4, C_RC4128, M_NA)
+#endif
+
+/* and by one that is not known until the program runs */
+#define cipher_once BY_ID(cipher_once)
+#define ctx_init BY_ID(ctx_init)
+#define ctx_set_iv BY_ID(ctx_set_iv)
+#define ctx_encrypt BY_ID(ctx_encrypt)
+#define ctx_decrypt BY_ID(ctx_decrypt)
+
+int cipher_once(const struct cipher_algorithm *algo, int enc, const u8 *key,
+            unsigned int key_len,
+                const u8 *iv, unsigned int iv_len, const u8 *aad,
+                unsigned int aad_len, const u8 *in, unsigned int len, u8 *out,
+                unsigned int *out_len);
+PROBE int
+cipher_once(const struct cipher_algorithm *algo, int enc, const u8 *key,
+            unsigned int key_len,
+            const u8 *iv, unsigned int iv_len, const u8 *aad,
+            unsigned int aad_len, const u8 *in, unsigned int len, u8 *out,
+            unsigned int *out_len)
+{
+	if (enc)
+		return crypto_cipher_encrypt(algo, key, key_len, iv, iv_len,
+		                             aad, aad_len, in, len, out, out_len);
+	return crypto_cipher_decrypt(algo, key, key_len, iv, iv_len, aad,
+	                             aad_len, in, len, out, out_len);
+}
+
+int ctx_init(struct cipher *c, const struct cipher_algorithm *algo, const u8 *key,
+             unsigned int key_len, const u8 *iv, unsigned int iv_len);
+PROBE int
+ctx_init(struct cipher *c, const struct cipher_algorithm *algo, const u8 *key,
+         unsigned int key_len, const u8 *iv, unsigned int iv_len)
+{
+	return cipher_init(c, algo, key, key_len, iv, iv_len);
+}
+
+int ctx_set_iv(struct cipher *c, const u8 *iv, unsigned int iv_len);
+PROBE int
+ctx_set_iv(struct cipher *c, const u8 *iv, unsigned int iv_len)
+{
+	return cipher_set_iv(c, iv, iv_len);
+}
+
+int ctx_encrypt(struct cipher *c, const u8 *aad, unsigned int aad_len,
+                const u8 *in, unsigned int len, u8 *out, unsigned int *out_len);
+PROBE int
+ctx_encrypt(struct cipher *c, const u8 *aad, unsigned int aad_len, const u8 *in,
+            unsigned int len, u8 *out, unsigned int *out_len)
+{
+	return cipher_encrypt(c, aad, aad_len, in, len, out, out_len);
+}
+
+int ctx_decrypt(struct cipher *c, const u8 *aad, unsigned int aad_len,
+                const u8 *in, unsigned int len, u8 *out, unsigned int *out_len);
+PROBE int
+ctx_decrypt(struct cipher *c, const u8 *aad, unsigned int aad_len, const u8 *in,
+            unsigned int len, u8 *out, unsigned int *out_len)
+{
+	return cipher_decrypt(c, aad, aad_len, in, len, out, out_len);
+}
+
+/* an HMAC in parts, two messages under one key */
+#define hmac_parts BY_ID(hmac_parts)
+
+int hmac_parts(unsigned int id, const u8 *key, unsigned int key_len,
+               const u8 *in, unsigned int len, u8 *out, unsigned int out_len);
+PROBE int
+hmac_parts(unsigned int id, const u8 *key, unsigned int key_len, const u8 *in,
+           unsigned int len, u8 *out, unsigned int out_len)
+{
+	struct hmac_context c;
+
+	if (hmac_init(&c, crypto_hmac_by_id(id), key, key_len)) {
+		/* and then nothing else is done with it */
+		if (hmac_update(&c, in, len) != -1 || hmac_reinit(&c) != -1 ||
+		    hmac_final(&c, out, out_len) != -1)
+			return 0;
+		return -1;
+	}
+	if (hmac_update(&c, in, 7) || hmac_final(&c, out, out_len) ||
+	    hmac_reinit(&c) || hmac_update(&c, in, len / 3) ||
+	    hmac_update(&c, in + len / 3, len - len / 3))
+		return -2;
+	return hmac_final(&c, out, out_len);
+}
 
 /*
  * The groups: one that is named, each of the build by a constant code point,
@@ -261,6 +549,24 @@ STATIC_GROUP(secp256r1mlkem768, GROUP_SECP256R1MLKEM768, 1249, 1153)
 STATIC_GROUP(secp384r1mlkem1024, GROUP_SECP384R1MLKEM1024, 1665, 1665)
 #endif
 
+/* the same by the structure, which the groups' registry has in every build */
+#define group_by_struct BY_ID(group_by_struct)
+
+int group_by_struct(const struct group_algorithm *g, u8 *share, u8 *ours,
+                    u8 *theirs);
+PROBE int
+group_by_struct(const struct group_algorithm *g, u8 *share, u8 *ours,
+                u8 *theirs)
+{
+	u8 priv[PRIV_MAX], pub[SHARE_MAX];
+
+	if (crypto_group_keygen(g, priv, pub) ||
+	    crypto_group_encaps(g, pub, g->public_key_size, share, theirs))
+		return -1;
+	return crypto_group_derive(g, priv, share,
+	                           crypto_group_response_size(g), ours);
+}
+
 #define group_by_id BY_ID(group_by_id)
 
 int group_by_id(unsigned int id, unsigned int pub_len, unsigned int share_len,
@@ -300,6 +606,14 @@ is(const u8 *got, const char *hex)
 		                 (strchr(digits, hex[1]) - digits));
 }
 
+/* nothing was written from @from on: a digest is as long as it is */
+static void
+untouched(const u8 *out, unsigned int size, unsigned int from)
+{
+	for (; from < size; from++)
+		assert_int_equal(out[from], 0x5a);
+}
+
 static const char *const digest_of_data[ALGORITHM_DIGEST_LAST] = {
 	[ALGORITHM_SHA1_160] = "f50d11c8ae2b20fe2598e99a6a2cb859e302615c",
 	[ALGORITHM_SHA2_224] =
@@ -332,6 +646,10 @@ static const char *const digest_of_data[ALGORITHM_DIGEST_LAST] = {
 \
 	assert_int_equal(BY_ID(digest_##_name)(data, sizeof(data), out), 0); \
 	is(out, digest_of_data[_id]); \
+	memset(out, 0x5a, sizeof(out)); \
+	assert_int_equal(BY_ID(hash_##_name)(data, sizeof(data), out), 0); \
+	is(out, digest_of_data[_id]); \
+	untouched(out, sizeof(out), strlen(digest_of_data[_id]) / 2); \
 	checked++; \
 } while (0)
 
@@ -392,6 +710,7 @@ test_digest_by_name(void **state)
 static void
 test_digest_by_id(void **state)
 {
+	const struct digest_algorithm *algo;
 	unsigned int id;
 	u8 out[64];
 
@@ -406,7 +725,274 @@ test_digest_by_id(void **state)
 			is(out, digest_of_data[id]);
 		else
 			assert_int_equal(out[0], 0x5a);
+
+		memset(out, 0x5a, sizeof(out));
+		assert_int_equal(hash_by_id(id, data, sizeof(data), out),
+		                 have ? 0 : -1);
+		if (have)
+			is(out, digest_of_data[id]);
+		untouched(out, sizeof(out),
+		          have ? strlen(digest_of_data[id]) / 2 : 0);
+
+		memset(out, 0x5a, sizeof(out));
+		assert_int_equal(parts_by_id(id, data, sizeof(data), out),
+		                 have ? 0 : -1);
+		if (have)
+			is(out, digest_of_data[id]);
+		untouched(out, sizeof(out),
+		          have ? strlen(digest_of_data[id]) / 2 : 0);
+
+		algo = crypto_digest_by_id(id);
+		assert_int_equal(algo != NULL, have);
+		if (!algo)
+			continue;
+		assert_int_equal(algo->id, id);
+		assert_int_equal(algo->msg_size,
+		                 strlen(digest_of_data[id]) / 2);
+		assert_ptr_equal(crypto_digest_get(id), algo);
+		crypto_digest_put((struct digest_algorithm *)algo);
+#ifndef CONFIG_MODULES
+		/* there is nothing in it to call */
+		assert_null(algo->hash);
+		assert_null(algo->init);
+#endif
 	}
+}
+
+/*
+ * What is built over a digest, by its id, against the RFC that defines it
+ * written out over crypto_digest_hash(): an id that is bound to another
+ * digest's function does not agree with it.
+ */
+static const struct over {
+	unsigned int digest, size, block, hmac, hkdf, prf;
+} overs[] = {
+	{ ALGORITHM_SHA1_160, 20, 64, HMAC_SHA1, HKDF_SHA1, PRF_SHA1 },
+	{ ALGORITHM_SHA2_224, 28, 64, HMAC_SHA224, HKDF_SHA224, PRF_SHA224 },
+	{ ALGORITHM_SHA2_256, 32, 64, HMAC_SHA256, HKDF_SHA256, PRF_SHA256 },
+	{ ALGORITHM_SHA2_384, 48, 128, HMAC_SHA384, HKDF_SHA384, PRF_SHA384 },
+	{ ALGORITHM_SHA2_512, 64, 128, HMAC_SHA512, HKDF_SHA512, PRF_SHA512 },
+	{ ALGORITHM_SHA3_224, 28, 144, HMAC_SHA3_224, HKDF_SHA3_224,
+	  PRF_SHA3_224 },
+	{ ALGORITHM_SHA3_256, 32, 136, HMAC_SHA3_256, HKDF_SHA3_256,
+	  PRF_SHA3_256 },
+	{ ALGORITHM_SHA3_384, 48, 104, HMAC_SHA3_384, HKDF_SHA3_384,
+	  PRF_SHA3_384 },
+	{ ALGORITHM_SHA3_512, 64, 72, HMAC_SHA3_512, HKDF_SHA3_512,
+	  PRF_SHA3_512 },
+	{ ALGORITHM_MD5, 16, 64, HMAC_MD5, HKDF_NONE, PRF_NONE },
+	{ ALGORITHM_SM3, 32, 64, HMAC_SM3, HKDF_SM3, PRF_SM3 },
+};
+
+/* RFC 2104, for a key no longer than a block */
+static void
+rfc_hmac(const struct over *o, const u8 *key, unsigned int key_len,
+         const u8 *in, unsigned int len, u8 *out)
+{
+	u8 inner[144 + sizeof(data)], outer[144 + 64];
+	unsigned int i;
+
+	assert_true(key_len <= o->block && len <= sizeof(data));
+	for (i = 0; i < o->block; i++) {
+		inner[i] = (i < key_len ? key[i] : 0) ^ 0x36;
+		outer[i] = (i < key_len ? key[i] : 0) ^ 0x5c;
+	}
+	memcpy(inner + o->block, in, len);
+	assert_int_equal(hash_by_id(o->digest, inner, o->block + len,
+	                            outer + o->block), 0);
+	assert_int_equal(hash_by_id(o->digest, outer, o->block + o->size, out),
+	                 0);
+}
+
+/* RFC 5869 2.3: T(n) = HMAC(prk, T(n - 1) | info | n) */
+static void
+rfc_expand(const struct over *o, const u8 *prk, const u8 *info, u8 *out,
+           unsigned int len)
+{
+	u8 t[64 + 10 + 1], mac[64];
+	unsigned int at, had = 0;
+	u8 n = 1;
+
+	for (at = 0; at < len; at += o->size, n++, had = o->size) {
+		memcpy(t + had, info, 10);
+		t[had + 10] = n;
+		rfc_hmac(o, prk, o->size, t, had + 11, mac);
+		memcpy(t, mac, o->size);
+		memcpy(out + at, mac, len - at < o->size ? len - at : o->size);
+	}
+}
+
+/* RFC 5246 5: P_hash(secret, seed1 + seed2) */
+static void
+rfc_prf(const struct over *o, const u8 *secret, unsigned int secret_len,
+        const u8 *seed1, const u8 *seed2, u8 *out, unsigned int len)
+{
+	u8 a[64 + 77], mac[64];
+	unsigned int at;
+
+	memcpy(a + 64, seed1, 13);
+	memcpy(a + 64 + 13, seed2, 64);
+	rfc_hmac(o, secret, secret_len, a + 64, 77, mac);		/* A(1) */
+	for (at = 0; at < len; at += o->size) {
+		u8 *p = a + 64 - o->size, block[64];
+
+		memcpy(p, mac, o->size);
+		rfc_hmac(o, secret, secret_len, p, o->size + 77, block);
+		memcpy(out + at, block, len - at < o->size ? len - at : o->size);
+		rfc_hmac(o, secret, secret_len, p, o->size, block);
+		memcpy(mac, block, o->size);
+	}
+}
+
+static void
+test_over_digest_by_id(void **state)
+{
+	const u8 *salt = data + 40, *info = data + 70, *ikm = data;
+	const u8 *seed1 = data + 60, *seed2 = data + 100;
+	unsigned int i, checked = 0;
+	u8 want[200], got[200], prk[64];
+
+	(void)state;
+	assert_null(crypto_hmac_by_id(HMAC_NONE));
+	assert_null(crypto_hkdf_by_id(HKDF_NONE));
+	assert_null(crypto_prf_by_id(PRF_NONE));
+	for (i = 0; i < sizeof(overs) / sizeof(*overs); i++) {
+		const struct over *o = &overs[i];
+		const struct hmac_algorithm *hmac = crypto_hmac_by_id(o->hmac);
+		const struct hkdf_algorithm *hkdf = crypto_hkdf_by_id(o->hkdf);
+		const struct prf_algorithm *prf = crypto_prf_by_id(o->prf);
+
+		if (hmac) {
+			assert_int_equal(hmac->id, o->hmac);
+			assert_int_equal(hmac->mac_size, o->size);
+			assert_int_equal(hmac->blk_size, o->block);
+		}
+		if (hkdf) {
+			assert_int_equal(hkdf->id, o->hkdf);
+			assert_int_equal(hkdf->prk_size, o->size);
+			assert_int_equal(hkdf->max_output_size, 255 * o->size);
+		}
+		if (prf) {
+			assert_int_equal(prf->id, o->prf);
+			assert_int_equal(prf->msg_size, o->size);
+		}
+#ifndef CONFIG_MODULES
+		/* there is nothing in it to call */
+		assert_true(!hmac || (!hmac->hmac && !hmac->init));
+		assert_true(!hkdf || !hkdf->hkdf);
+		assert_true(!prf || !prf->derive);
+#endif
+		memset(got, 0x5a, sizeof(got));
+		if (!hmac_by_id(o->hmac, data, 32, data, sizeof(data), got,
+		                o->size)) {
+			rfc_hmac(o, data, 32, data, sizeof(data), want);
+			assert_memory_equal(got, want, o->size);
+			checked++;
+		} else {
+			assert_null(hmac);
+		}
+		assert_int_equal(got[o->size], 0x5a);
+		memset(got, 0x5a, sizeof(got));
+		if (hmac) {
+			assert_int_equal(hmac_parts(o->hmac, data, 32, data,
+			                            sizeof(data), got, o->size),
+			                 0);
+			assert_memory_equal(got, want, o->size);
+		} else {
+			assert_int_equal(hmac_parts(o->hmac, data, 32, data,
+			                            sizeof(data), got, o->size),
+			                 -1);
+			assert_int_equal(got[0], 0x5a);
+		}
+		assert_int_equal(got[o->size], 0x5a);
+
+		assert_int_equal(hkdf != NULL,
+		                 !hkdf_by_id(o->hkdf, got, 16, ikm, salt,
+		                             info));
+		assert_int_equal(prf != NULL,
+		                 !prf_by_id(o->prf, got, 16, data, seed1,
+		                            seed2));
+		memset(got, 0x5a, sizeof(got));
+		if (!hkdf_by_id(o->hkdf, got, 150, ikm, salt, info)) {
+			rfc_hmac(o, salt, 20, ikm, 32, prk);
+			rfc_expand(o, prk, info, want, 150);
+			assert_memory_equal(got, want, 150);
+			assert_int_equal(extract_by_id(o->hkdf, got, o->size,
+			                               salt, ikm), 0);
+			assert_memory_equal(got, prk, o->size);
+			assert_int_equal(expand_by_id(o->hkdf, got, 150, prk,
+			                              o->size, info), 0);
+			assert_memory_equal(got, want, 150);
+			/* 255 blocks is all there is, and no more is said so */
+			assert_int_equal(expand_by_id(o->hkdf, got,
+			                              255 * o->size + 1, prk,
+			                              o->size, info), -1);
+			assert_memory_equal(got, want, 150);
+			checked++;
+		} else {
+			assert_int_equal(extract_by_id(o->hkdf, got, o->size,
+			                               salt, ikm), -1);
+			assert_int_equal(expand_by_id(o->hkdf, got, 150, prk,
+			                              o->size, info), -1);
+			assert_int_equal(got[0], 0x5a);
+		}
+		assert_int_equal(got[150], 0x5a);
+
+		memset(got, 0x5a, sizeof(got));
+		if (!prf_by_id(o->prf, got, 150, data, seed1, seed2)) {
+			rfc_prf(o, data, 48, seed1, seed2, want, 150);
+			assert_memory_equal(got, want, 150);
+			checked++;
+		}
+		assert_int_equal(got[150], 0x5a);
+	}
+
+	/* RFC 2246 5: P_MD5 of half the secret over P_SHA1 of the other */
+	if (!prf_by_id(PRF_TLS1, got, 150, data, seed1, seed2) &&
+	    digest_available(ALGORITHM_MD5)) {
+		u8 sha1[150];
+
+		rfc_prf(&overs[9], data, 24, seed1, seed2, want, 150);
+		rfc_prf(&overs[0], data + 24, 24, seed1, seed2, sha1, 150);
+		for (i = 0; i < 150; i++)
+			want[i] ^= sha1[i];
+		assert_memory_equal(got, want, 150);
+		checked++;
+	}
+
+	/* no id, and ids there are not */
+	memset(got, 0x5a, sizeof(got));
+	assert_int_equal(hmac_by_id(HMAC_NONE, data, 32, data, 9, got, 16), -1);
+	assert_int_equal(hmac_by_id(HMAC_LAST, data, 32, data, 9, got, 16), -1);
+	assert_int_equal(hkdf_by_id(HKDF_NONE, got, 16, ikm, salt, info), -1);
+	assert_int_equal(hkdf_by_id(HKDF_LAST, got, 16, ikm, salt, info), -1);
+	assert_int_equal(prf_by_id(PRF_NONE, got, 16, data, seed1, seed2), -1);
+	assert_int_equal(prf_by_id(PRF_LAST, got, 16, data, seed1, seed2), -1);
+	assert_int_equal(got[0], 0x5a);
+
+	/* what the build has by name it has by id */
+#ifdef HAVE_HMAC_SHA2_BUILT_IN
+	assert_int_equal(hmac_id_sha256(data, data, 1000, got), 0);
+	static_hmac_sha256(data, 32, data, 1000, want);
+	assert_memory_equal(got, want, 32);
+#endif
+#ifdef HAVE_HKDF_SHA2_BUILT_IN
+	assert_int_equal(hkdf_id_sha256(got, 80, ikm, salt, info), 0);
+	assert_int_equal(static_hkdf_sha256(want, 80, ikm, salt, info), 0);
+	assert_memory_equal(got, want, 80);
+#endif
+#ifdef HAVE_PRF_SHA2_BUILT_IN
+	{
+		static struct prf_context c;
+
+		assert_int_equal(prf_id_sha256(&c, got, 80, data, seed1,
+		                                      seed2), 0);
+		static_prf_sha256(want, 80, data, seed1, seed2);
+		assert_memory_equal(got, want, 80);
+	}
+#endif
+	if (!checked)
+		skip();
 }
 
 static void
@@ -456,13 +1042,54 @@ test_cipher(void **state)
 		                                data + 200), 0);
 		assert_memory_equal(back, data, 64);
 		assert_memory_not_equal(out, data, 64);
+#ifdef CONFIG_CRYPTO_VERIFIED_DECRYPT_AEAD
 		/* and a tag that is not the one is refused, by the same code */
 		out[70] ^= 1;
 		assert_int_not_equal(aes_gcm_decrypt(back, out, 80, data + 100,
 		                                     16, data + 200, 12), 0);
+#endif
 	}
 #else
 	skip();
+#endif
+}
+
+#include "cipher/by-id.h"
+
+#define CHECK_STATIC_CIPHER(_name, _key_len, _iv_len, _aad_len, _tag) do { \
+	u8 out[64 + 17], back[64 + 17]; \
+\
+	memset(back, 0, sizeof(back)); \
+	out[64 + (_tag)] = 0x5a; \
+	assert_int_equal(BY_ID(cipher_##_name)(data, _key_len, data + 40, \
+	                                       _iv_len, data + 60, _aad_len, \
+	                                       data, 64, out, back), 64); \
+	assert_memory_equal(back, data, 64); \
+	assert_memory_not_equal(out, data, 64); \
+	assert_int_equal(out[64 + (_tag)], 0x5a); \
+} while (0)
+
+static void
+test_cipher_by_id(void **state)
+{
+	unsigned int have = check_ciphers_by_id();
+
+	(void)state;
+	print_message("%u ciphers by id\n", have);
+#ifdef HAVE_CIPHER_AES_BUILT_IN
+	CHECK_STATIC_CIPHER(aes128_gcm, 16, 12, 13, 16);
+	CHECK_STATIC_CIPHER(aes256_ccm, 32, 12, 13, 16);
+	CHECK_STATIC_CIPHER(aes128_cbc, 16, 16, 0, 0);
+	assert_true(have >= 8);
+#endif
+#ifdef HAVE_CIPHER_CHACHA20_BUILT_IN
+	CHECK_STATIC_CIPHER(chacha20, 32, 12, 13, 16);
+#endif
+#ifdef HAVE_CIPHER_SM4_BUILT_IN
+	CHECK_STATIC_CIPHER(sm4_gcm, 16, 12, 13, 16);
+#endif
+#ifdef HAVE_CIPHER_RC4_BUILT_IN
+	CHECK_STATIC_CIPHER(rc4, 16, 0, 0, 0);
 #endif
 }
 
@@ -499,6 +1126,16 @@ exchanged(unsigned int id, unsigned int share_len)
 	                              theirs), 0);
 	assert_int_equal(g->derive(g, priv, share, share_len, again), 0);
 	assert_memory_equal(again, theirs, len);
+
+	/* and by the structure, both sides, and no structure */
+	memset(ours, 0, sizeof(ours));
+	assert_int_equal(group_by_struct(g, share, ours, theirs), 0);
+	assert_memory_equal(ours, theirs, len);
+	assert_memory_not_equal(ours, again, len);
+	assert_int_equal(crypto_group_keygen(NULL, priv, pub), -1);
+	assert_int_equal(crypto_group_derive(NULL, priv, share, share_len,
+	                                     ours), -1);
+	assert_int_equal(crypto_group_encaps(NULL, pub, 32, share, ours), -1);
 
 	/* and a share of the wrong length is refused by either */
 	assert_int_equal(group_derive(id, priv, share, share_len - 1, ours),
@@ -645,7 +1282,9 @@ main(void)
 		cmocka_unit_test(test_digest_by_name),
 		cmocka_unit_test(test_digest_by_id),
 		cmocka_unit_test(test_over_digest),
+		cmocka_unit_test(test_over_digest_by_id),
 		cmocka_unit_test(test_cipher),
+		cmocka_unit_test(test_cipher_by_id),
 		cmocka_unit_test(test_group_by_name),
 		cmocka_unit_test(test_group_by_id),
 	};

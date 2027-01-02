@@ -9,6 +9,7 @@
  * interface is the free-function API below. */
 #include <crypto/cipher/aes.h>
 #include <crypto/cipher/aes/gcm.h>
+#include <modules/cipher/aes/keyed.h>
 
 #endif
 

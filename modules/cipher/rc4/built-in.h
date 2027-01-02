@@ -6,6 +6,7 @@
 #define HAVE_CIPHER_RC4_BUILT_IN 1
 
 #include <crypto/cipher/rc4.h>
+#include <modules/cipher/rc4/keyed.h>
 
 #endif
 

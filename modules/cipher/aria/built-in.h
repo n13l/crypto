@@ -8,6 +8,7 @@
 /* Built as separate objects in both modes; the built-in interface is the
  * free-function API of the header. */
 #include <crypto/cipher/aria.h>
+#include <modules/cipher/aria/keyed.h>
 
 #endif
 

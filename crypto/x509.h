@@ -32,39 +32,41 @@
 __BEGIN_DECLS
 
 /*
- * A certificate has both of what those two are about. It is
- * DER, and what a block is handed is a struct asn1 wherever there is more DER
- * in it, to go on in with the visitors of <crypto/asn1.h>. And its parts have
- * names, so it is asked by name, as JSON is: in any order, as often as it
- * takes, and nothing is consumed.
+ * A certificate is DER, and what a block is handed is a struct asn1 wherever
+ * there is more DER in it, to go on in with the visitors of <crypto/asn1.h>.
+ * Its parts have names, so it is asked by name, as JSON is: in any order, as
+ * often as it takes, and nothing is consumed.
+ *
+ *   enum { E_EXPIRED = ASN1_E_CALLER, E_LIFETIME, E_USAGE, E_CA };
  *
  *   struct x509_doc doc;
  *
  *   VISIT_X509_DOC(doc, der, len, {
- *           VISIT_X509_VALIDITY(doc, from, until, {
- *                   if (now < from || now > until)
- *                           X509_FAIL(doc);
- *           });
- *           VISIT_X509_KEY_USAGE(doc, usage, {
- *                   if (!(usage & X509_KU_DIGITAL_SIGNATURE))
- *                           X509_FAIL(doc);
- *           });
+ *           X509_VALIDITY(doc, from, until, now >= from && now <= until,
+ *                         E_EXPIRED);
+ *           X509_ENSURE(doc, until - from <= 398 * 86400, E_LIFETIME);
+ *           X509_KEY_USAGE(doc, usage, usage & X509_KU_DIGITAL_SIGNATURE,
+ *                          E_USAGE);
+ *           X509_BASIC_CONSTRAINTS_OPTIONAL(doc, ca, pathlen, !ca, E_CA);
+ *           X509_KEY(doc, peer->key, peer->key_len);
  *           VISIT_X509_ALT_NAME_OPTIONAL(doc, type, val, size, {
  *                   if (type == X509_GN_DNS)
  *                           ...
- *           });
- *           VISIT_X509_KEY(doc, key, size, {
- *                   ...
  *           });
  *   });
  *   if (doc.err)
  *           return -EBADMSG;
  *
+ * What a caller accepts goes last: a condition on what was just assigned, and
+ * the code that doc.err is when it is false. Every assignment has a VISIT_
+ * form with a block, for what takes more than one condition, and X509_FAIL()
+ * is how a block refuses.
+ *
  * The document is checked before the block runs, and the block does not run
  * on what is not a certificate: RFC 5280 4.1 from the first byte to the last,
  * both names down to their attributes, and the list of extensions. What is
  * left for the block to find wrong is inside the values of the extensions it
- * asks for, and whatever it objects to itself, X509_FAIL().
+ * asks for, and whatever it objects to itself.
  *
  * A certificate says which of its extensions may not be ignored, and a reader
  * that does not know one of those is to refuse the certificate (RFC 5280

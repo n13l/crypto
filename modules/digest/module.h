@@ -113,6 +113,7 @@ _name##_module_init(void) \
 		if (module_digest_hold(_name##_module[i].digest, \
 		                       _name##_module[i].held)) \
 			continue; \
+		__CRYPTO_MODULE_MARK(_name##_module[i].alg); \
 		if (crypto_##_family##_register(_name##_module[i].alg)) \
 			module_digest_drop(_name##_module[i].held); \
 		else \

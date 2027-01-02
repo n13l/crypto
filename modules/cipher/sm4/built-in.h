@@ -8,6 +8,7 @@
 /* Built as separate objects in both modes, like the table-based AES and 3DES
  * beside it; the built-in interface is the free-function API of the header. */
 #include <crypto/cipher/sm4.h>
+#include <modules/cipher/sm4/keyed.h>
 
 #endif
 

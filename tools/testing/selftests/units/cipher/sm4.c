@@ -28,6 +28,7 @@ test_keying(void **state)
 	check_cbc("sm4-cbc");
 	check_aead("sm4-gcm");
 	check_aead("sm4-ccm");
+	check_aead("sm4-ccm-8");
 }
 
 static void

@@ -34,6 +34,11 @@
  *              context. Direct calls; this header includes the ones that
  *              are there.
  *
+ *   either     crypto_cipher_encrypt() and crypto_cipher_decrypt(), and over
+ *              a struct cipher cipher_init() and the rest, are given the
+ *              structure: the same functions where it is a built-in one's, its
+ *              own where it was loaded, and one set of keying rules for both.
+ *
  *   dispatch   struct cipher_algorithm and its registry, which is how a
  *              loaded cipher is reached: one shape for every cipher and
  *              mode, over struct cipher, with the keying rules of
@@ -65,7 +70,7 @@ enum {
 	M_GCM,
 	M_CCM,
 	M_CCM_8,
-	M_CCM8,
+	M_CCM8,			/* CCM with a tag of 8 bytes        */
 	M_XTS,
 	M_STREAM,
 	M_POLY1305,
@@ -113,12 +118,16 @@ enum {
 	C_LAST
 };
 
-/* a cipher that was keyed, of any registered algorithm */
+struct cipher_algorithm;
+
+/*
+ * A cipher that was keyed, of any algorithm: data is the implementation's own
+ * context, and algorithm the one cipher_init() was given.
+ */
 struct cipher {
 	u8 data[CIPHER_CTXT_SIZE_MAX] _align_max;
+	const struct cipher_algorithm *algorithm;
 };
-
-struct cipher_algorithm;
 
 typedef int (*fn_cipher_enum)(struct cipher_algorithm *);
 
@@ -146,6 +155,12 @@ typedef void
 (*fn_cipher_crypt)(struct cipher *, const u8 *msg, unsigned int len, u8 *out,
                    unsigned int *out_len);
 
+/* the same with associated data, and with an answer: 0 or -1 */
+typedef int
+(*fn_cipher_crypt_aad)(struct cipher *, const u8 *aad, unsigned int aad_len,
+                       const u8 *msg, unsigned int len, u8 *out,
+                       unsigned int *out_len);
+
 struct cipher_algorithm {
 	fn_cipher_init init;
 	fn_cipher_crypt decrypt;
@@ -169,6 +184,9 @@ struct cipher_algorithm {
 	const char *name;
 	const char *desc;
 	unsigned int priority;		/* enum crypto_priority             */
+	unsigned int built_in;		/* set as it registers, not by hand */
+	fn_cipher_crypt_aad decrypt_aad;	/* cipher_init() needs both */
+	fn_cipher_crypt_aad encrypt_aad;	/* of one that was loaded   */
 };
 
 /*
@@ -187,6 +205,74 @@ struct cipher_algorithm *crypto_cipher_by_id(unsigned int id);
 struct cipher_algorithm *crypto_cipher_get(unsigned int id);
 void crypto_cipher_put(struct cipher_algorithm *alg);
 void crypto_cipher_enum(fn_cipher_enum fn);
+
+#ifndef __CRYPTO_CIPHER_MODULE__
+/*
+ * A message in one call, by the cipher that crypto_cipher_by_id() finds:
+ *
+ *   const struct cipher_algorithm *gcm = crypto_cipher_by_id(
+ *           crypto_cipher_mkid(C_AES128, M_GCM, C_DIALECT_NONE));
+ *
+ *   crypto_cipher_encrypt(gcm, key, 16, iv, 12, aad, aad_len, msg, len,
+ *                         out, &out_len);
+ *
+ * What is built in is called directly, by a switch over the index in @algo;
+ * what was loaded through the functions it registered.
+ *
+ * With an AEAD - GCM, CCM, CCM8, POLY1305 - @out is the ciphertext and the tag
+ * after it, so many bytes longer than @msg, and decrypting takes the two as
+ * @msg. Any other cipher is given no associated data, and CBC whole blocks.
+ *
+ * 0 and the length in @out_len, or -1 and 0: @algo is NULL or cannot compute, a
+ * key, an IV or a length that is not one of its, associated data it has no use
+ * for, or a tag that is not the message's, where the build looks at it
+ * (CONFIG_CRYPTO_VERIFIED_DECRYPT_AEAD). What is in @out then is not to be
+ * used.
+ *
+ * A call knows nothing of the one before: that no nonce is used twice under a
+ * key is the caller's to see to.
+ */
+static inline int
+crypto_cipher_encrypt(const struct cipher_algorithm *algo,
+                      const u8 *key, unsigned int key_len,
+                      const u8 *iv, unsigned int iv_len,
+                      const u8 *aad, unsigned int aad_len,
+                      const u8 *msg, unsigned int len,
+                      u8 *out, unsigned int *out_len);
+static inline int
+crypto_cipher_decrypt(const struct cipher_algorithm *algo,
+                      const u8 *key, unsigned int key_len,
+                      const u8 *iv, unsigned int iv_len,
+                      const u8 *aad, unsigned int aad_len,
+                      const u8 *msg, unsigned int len,
+                      u8 *out, unsigned int *out_len);
+
+/*
+ * The same over a context that is keyed once. CBC and RC4 go on from message
+ * to message where the last one ended. An AEAD is given a nonce for each,
+ * cipher_set_iv(), and refuses to encrypt twice under one.
+ *
+ * cipher_init() returns -1 where @algo is NULL or cannot compute, and
+ * cipher_set_iv() where the cipher has no IV. A key or an IV of the wrong size
+ * is not their answer: it leaves the context without one, and what is then
+ * encrypted or decrypted with it is refused.
+ *
+ * A context is the implementation's that keyed it, whatever is loaded after,
+ * and holds key material: crypto_cleanse() when it is done with.
+ */
+static inline int
+cipher_init(struct cipher *c, const struct cipher_algorithm *algo,
+            const u8 *key, unsigned int key_len,
+            const u8 *iv, unsigned int iv_len);
+static inline int
+cipher_set_iv(struct cipher *c, const u8 *iv, unsigned int iv_len);
+static inline int
+cipher_encrypt(struct cipher *c, const u8 *aad, unsigned int aad_len,
+               const u8 *msg, unsigned int len, u8 *out, unsigned int *out_len);
+static inline int
+cipher_decrypt(struct cipher *c, const u8 *aad, unsigned int aad_len,
+               const u8 *msg, unsigned int len, u8 *out, unsigned int *out_len);
+#endif
 
 /*
  * The ciphers the build has, called where they are named. Each is declared in

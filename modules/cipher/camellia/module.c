@@ -1,34 +1,12 @@
 #define __CRYPTO_CIPHER_MODULE__
 #include <string.h>
 #include <crypto/cipher.h>
-#include <crypto/cipher/camellia.h>
-#include "../registry.h"
+#include "keyed.h"
 
 /* the canonical glue is compiled against each backend, which says what it is */
 #ifndef CIPHER_MODULE_PRIORITY
 #define CIPHER_MODULE_PRIORITY CRYPTO_PRIORITY_GENERIC
 #endif
-
-/*
- * The registry entries for the loadable-module build: Camellia in CBC and GCM
- * at the two key widths TLS names.
- */
-
-#define CAMELLIA128_KEY_OK(len) ((len) == CAMELLIA128_KEYLEN)
-CIPHER_CBC_REGISTRY(camellia128_cbc_entry, struct camellia_ctx, CAMELLIA128_KEYLEN, CAMELLIA_BLOCKLEN,
-		    CAMELLIA128_KEY_OK, camellia_cbc_init_ctx_iv,
-		    camellia_cbc_encrypt, camellia_cbc_decrypt)
-CIPHER_AEAD_KEYING(camellia128_gcm_keying, CAMELLIA128_KEYLEN)
-#define CAMELLIA256_KEY_OK(len) ((len) == CAMELLIA256_KEYLEN)
-CIPHER_CBC_REGISTRY(camellia256_cbc_entry, struct camellia_ctx, CAMELLIA256_KEYLEN, CAMELLIA_BLOCKLEN,
-		    CAMELLIA256_KEY_OK, camellia_cbc_init_ctx_iv,
-		    camellia_cbc_encrypt, camellia_cbc_decrypt)
-CIPHER_AEAD_KEYING(camellia256_gcm_keying, CAMELLIA256_KEYLEN)
-CIPHER_AEAD_CRYPT(camellia_gcm_entry,
-		  camellia_gcm_encrypt(out, msg, (int)len, c->key, c->key_len,
-				  c->iv, c->iv_len),
-		  camellia_gcm_decrypt(out, msg, (int)len, c->key, c->key_len,
-				  c->iv, c->iv_len))
 
 static struct cipher_algorithm camellia128_cbc_algorithm = {
 	.name = "camellia-128-cbc",
@@ -47,6 +25,8 @@ static struct cipher_algorithm camellia128_cbc_algorithm = {
 	.set_iv = camellia128_cbc_entry_set_iv,
 	.decrypt = camellia128_cbc_entry_decrypt,
 	.encrypt = camellia128_cbc_entry_encrypt,
+	.decrypt_aad = camellia128_cbc_entry_decrypt_aad,
+	.encrypt_aad = camellia128_cbc_entry_encrypt_aad,
 	.decrypt_inplace = camellia128_cbc_entry_decrypt_inplace,
 	.encrypt_inplace = camellia128_cbc_entry_encrypt_inplace,
 };
@@ -68,6 +48,8 @@ static struct cipher_algorithm camellia256_cbc_algorithm = {
 	.set_iv = camellia256_cbc_entry_set_iv,
 	.decrypt = camellia256_cbc_entry_decrypt,
 	.encrypt = camellia256_cbc_entry_encrypt,
+	.decrypt_aad = camellia256_cbc_entry_decrypt_aad,
+	.encrypt_aad = camellia256_cbc_entry_encrypt_aad,
 	.decrypt_inplace = camellia256_cbc_entry_decrypt_inplace,
 	.encrypt_inplace = camellia256_cbc_entry_encrypt_inplace,
 };
@@ -85,11 +67,13 @@ static struct cipher_algorithm camellia128_gcm_algorithm = {
 	.block_size = CAMELLIA_BLOCKLEN,
 	.iv_size = 12,
 	.mac_size = 16,
-	.init = camellia128_gcm_keying_init,
-	.set_key = camellia128_gcm_keying_set_key,
-	.set_iv = cipher_aead_set_iv,
+	.init = camellia128_aead_init,
+	.set_key = camellia128_aead_set_key,
+	.set_iv = camellia128_aead_set_iv,
 	.decrypt = camellia_gcm_entry_decrypt,
 	.encrypt = camellia_gcm_entry_encrypt,
+	.decrypt_aad = camellia_gcm_entry_decrypt_aad,
+	.encrypt_aad = camellia_gcm_entry_encrypt_aad,
 };
 
 static struct cipher_algorithm camellia256_gcm_algorithm = {
@@ -105,11 +89,13 @@ static struct cipher_algorithm camellia256_gcm_algorithm = {
 	.block_size = CAMELLIA_BLOCKLEN,
 	.iv_size = 12,
 	.mac_size = 16,
-	.init = camellia256_gcm_keying_init,
-	.set_key = camellia256_gcm_keying_set_key,
-	.set_iv = cipher_aead_set_iv,
+	.init = camellia256_aead_init,
+	.set_key = camellia256_aead_set_key,
+	.set_iv = camellia256_aead_set_iv,
 	.decrypt = camellia_gcm_entry_decrypt,
 	.encrypt = camellia_gcm_entry_encrypt,
+	.decrypt_aad = camellia_gcm_entry_decrypt_aad,
+	.encrypt_aad = camellia_gcm_entry_encrypt_aad,
 };
 
 CRYPTO_MODULE(cipher, cipher_camellia,
