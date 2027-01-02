@@ -46,10 +46,9 @@
  *
  * Both interfaces <crypto/module.h> describes are here. The registry holds
  * every group there is a name for, also the ones nothing computes, and is
- * what identifies a code point off the wire; group_keygen(), group_derive()
- * and group_encaps() at the end of this file compute with the groups the
- * build has, called where they are named, and go to the registry only for a
- * group that would have to be loaded.
+ * what identifies a code point off the wire. crypto_group_keygen(), _derive()
+ * and _encaps() compute with the structure it answers: a group of the build is
+ * called directly, and one that was loaded through its functions.
  */
 #include <hpc/compiler.h>
 #include <crypto/module.h>
@@ -154,6 +153,11 @@ crypto_group_response_size(const struct group_algorithm *g)
  * through its functions. They return 0, or -1 also where @g is NULL or only
  * identifies its group. The first two are keygen and derive, above.
  *
+ *   const struct group_algorithm *g = crypto_group_by_id(GROUP_X25519);
+ *
+ *   crypto_group_keygen(g, priv, pub);
+ *   crypto_group_derive(g, priv, peer, peer_len, ss);
+ *
  * In a build that loads nothing the groups of the build are all they compute
  * with: functions that a host registered itself are the host's to call.
  */
@@ -174,6 +178,16 @@ crypto_group_encaps(const struct group_algorithm *g, const u8 *peer,
                     unsigned int peer_len, u8 *share, u8 *ss);
 
 /*
+ * Whether the three above compute with @g, here and now: not where it is NULL
+ * or only identifies its group, nor where it is a hybrid of the build whose
+ * curve would have to be loaded first. (A hybrid that is itself a module
+ * answers for itself: loaded without its curve it says yes, and refuses each
+ * call.)
+ */
+static inline int
+crypto_group_available(const struct group_algorithm *g);
+
+/*
  * The registry: <crypto/module.h> says what each answers. An entry that can
  * compute is never passed over for one that only identifies its group,
  * whichever registered first and whatever their priorities.
@@ -189,46 +203,13 @@ void crypto_group_enum(fn_group_enum fn);
 const char *crypto_group_name(unsigned int id);
 
 /*
- * The groups the build has itself, called where they are named and through
- * no pointer: x25519_keygen(priv, pub), x25519_derive(priv, peer, peer_len,
- * ss) and so on for each HAVE_GROUP_<NAME>_BUILT_IN, with _encaps() for the
- * hybrids, and the three below for a group that is known by its code point.
- * A constant id leaves the one call; an id off the wire is a switch over the
- * groups of the build.
- *
- * A group the build does not have is looked up in the registry, where a
- * module may have registered it. Where nothing can be loaded there is no such
- * group, and no call through a pointer in what these expand to.
- *
- * A module that is loaded beside a group that is built in does not change
- * what these call (<crypto/module.h>): it is the answer of
- * crypto_group_by_id() while it is loaded.
+ * The groups the build has itself are also called where they are named:
+ * x25519_keygen(priv, pub), x25519_derive(priv, peer, peer_len, ss) and so on
+ * for each HAVE_GROUP_<NAME>_BUILT_IN, with _encaps() for the hybrids. A module
+ * that is loaded beside a group that is built in does not change what these
+ * call (<crypto/module.h>), nor the curve that a hybrid of the build is over:
+ * it is the answer of crypto_group_by_id() while it is loaded.
  */
-
-/*
- * Whether the three below compute with group @id, here and now. (A hybrid
- * that is itself a module answers for itself: loaded without its curve it
- * says yes, and refuses each call.)
- */
-static inline int
-group_available(unsigned int id);
-
-/* as the keygen of struct group_algorithm, of group @id */
-static inline int
-group_keygen(unsigned int id, u8 *priv, u8 *pub);
-
-/* as the derive of struct group_algorithm, of group @id */
-static inline int
-group_derive(unsigned int id, const u8 *priv, const u8 *peer,
-             unsigned int peer_len, u8 *ss);
-
-/*
- * As crypto_group_encaps(), of group @id: the encaps of a hybrid, and for a
- * Diffie-Hellman group a key that is generated, used once and wiped.
- */
-static inline int
-group_encaps(unsigned int id, const u8 *peer, unsigned int peer_len,
-             u8 *share, u8 *ss);
 
 #include <crypto/internal/ecc.h>
 

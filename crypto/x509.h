@@ -57,43 +57,6 @@ __BEGIN_DECLS
  *   if (doc.err)
  *           return -EBADMSG;
  *
- * What a caller accepts goes last: a condition on what was just assigned, and
- * the code that doc.err is when it is false. Every assignment has a VISIT_
- * form with a block, for what takes more than one condition, and X509_FAIL()
- * is how a block refuses.
- *
- * The document is checked before the block runs, and the block does not run
- * on what is not a certificate: RFC 5280 4.1 from the first byte to the last,
- * both names down to their attributes, and the list of extensions. What is
- * left for the block to find wrong is inside the values of the extensions it
- * asks for, and whatever it objects to itself.
- *
- * A certificate says which of its extensions may not be ignored, and a reader
- * that does not know one of those is to refuse the certificate (RFC 5280
- * 4.2). Here the visitors a block uses are what it knows. So where the block
- * ends, a critical extension that it did not ask for fails the document,
- * X509_E_CRITICAL, the way an element left unread does in <crypto/asn1.h>. A
- * block that means to leave them, because it is not the one that decides
- * whether the certificate is good, says so with X509_SKIP_CRITICAL().
- *
- * The visitor is worth nothing. What was wrong is in the document, which
- * outlives the block: doc.err is 0, or the ASN1_E_* or X509_E_* of the first
- * thing that was, and doc.at is the element it was. Once a document has
- * failed its visitors find nothing more in it. What the blocks collected
- * before that is not to be used: doc.err is looked at first.
- *
- * Nothing is allocated or copied. What a block is handed points into the
- * caller's bytes, lives as long as they do, and is terminated by nothing: a
- * name with a zero byte in it is that, and @size says so.
- *
- * What this does not do is decide. No signature is verified, no chain is
- * followed, no name is matched and no clock is read. Nor does it look at what
- * RFC 5280 asks of an issuer and not of the encoding: how long a serial
- * number is, which of the two time types a date is in, the alphabet of a
- * string, cA FALSE written out though it is the default. It does look at that
- * default where the list of extensions is read: a critical FALSE written out is
- * not DER and is refused, which some readers do not do.
- *
  * It is x509_open() and its like that do the work, in modules/transform/x509,
  * which CONFIG_CRYPTO_TRANSFORM_X509 builds.
  */

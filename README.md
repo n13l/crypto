@@ -63,7 +63,7 @@ crypto_digest_hash(crypto_digest_by_id(ALGORITHM_SHA2_256), msg, len, out);
 crypto_hmac(crypto_hmac_by_id(HMAC_SHA256), key, key_len, msg, len, mac, mac_len);
 
 x25519_keygen(priv, pub);               /* a group, by name */
-group_derive(GROUP_X25519, priv, peer, 32, secret);    /* or by code point */
+crypto_group_derive(crypto_group_by_id(GROUP_X25519), priv, peer, 32, secret);
 ```
 
 - The call is bound where it is written: a direct call, or the body itself
@@ -115,8 +115,9 @@ rc = crypto_module_unload(mod);
 | `crypto_group_keygen(algo, ...)`, `_derive`, `_encaps` | `x25519_keygen(...)` and so on |
 
 They return -1 for `NULL`, which is the answer of `crypto_<family>_by_id()` for
-an algorithm that is neither built in nor loaded. `digest_init()` and
-`group_keygen()` with its like take the id itself and prefer what is built in.
+an algorithm that is neither built in nor loaded. `digest_init()` takes the id
+itself and prefers what is built in. `crypto_group_by_id()` also finds groups
+that only have a name: `crypto_group_available(algo)` tells whether one computes.
 
 A cipher is found by `crypto_cipher_mkid(C_AES256, M_CCM8, C_DIALECT_NONE)`, a
 cipher and a mode, and all of them are called alike:

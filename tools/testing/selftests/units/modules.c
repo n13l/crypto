@@ -1322,7 +1322,7 @@ hybrid_of(unsigned int curve)
 	}
 }
 
-/* one exchange, both sides by code point: 0 if they came to one secret */
+/* one exchange with what the lookup answers, both sides: 0 if they came to one secret */
 static int
 exchange(unsigned int id)
 {
@@ -1330,19 +1330,19 @@ exchange(unsigned int id)
 	const struct group_algorithm *g = crypto_group_by_id(id);
 	u8 ours[80], theirs[80];
 
-	if (!g || group_keygen(id, priv, pub) ||
-	    group_encaps(id, pub, g->public_key_size, share, theirs) ||
-	    group_derive(id, priv, share, crypto_group_response_size(g), ours))
+	if (crypto_group_keygen(g, priv, pub) ||
+	    crypto_group_encaps(g, pub, g->public_key_size, share, theirs) ||
+	    crypto_group_derive(g, priv, share, crypto_group_response_size(g),
+	                        ours))
 		return -1;
 	return memcmp(ours, theirs, g->shared_secret_size) ? 1 : 0;
 }
 
 /*
- * The same of the groups. By its code point a group is the build's own where
- * the build has it, whatever is loaded beside it, and what the registry has
- * where it would have to be loaded: there while its module is, and gone with
- * it. A hybrid that is built in over a curve that is not computes while the
- * curve is loaded.
+ * The same of the groups. A module's computes through its structure, beside the
+ * build's own where the build has the group too, and is gone with the module.
+ * A hybrid that is built in over a curve that is not computes while the curve
+ * is loaded.
  */
 static void
 test_groups_built_in_and_loaded(void **state)
@@ -1373,7 +1373,7 @@ test_groups_built_in_and_loaded(void **state)
 		id = g->id;
 		resp = crypto_group_response_size(g);
 		len = g->shared_secret_size;
-		built = group_built_in_dh(id);
+		built = group_dh_built_in_by_id(id) != NULL;
 		own = NULL;
 		for (n = 0; n < nr_group; n++)
 			if (groups[n]->id == id && module_of(groups[n]) < 0 &&
@@ -1384,7 +1384,8 @@ test_groups_built_in_and_loaded(void **state)
 		assert_ptr_equal(crypto_group_by_id(id),
 		                 !own || g->priority >= own->priority ?
 		                 g : own);
-		assert_true(group_available(id));
+		assert_true(crypto_group_available(g));
+		assert_true(crypto_group_available(crypto_group_by_id(id)));
 		print_message("%s: %s (%u) %s\n", base(modules[i].path),
 		              g->desc, g->priority, built ?
 		              "beside the one that is built in" :
@@ -1399,18 +1400,22 @@ test_groups_built_in_and_loaded(void **state)
 		                                     ours), 0);
 		same(g->name, "by its structure", ours, theirs, len);
 
-		/* one side by code point, the other by the module: a secret */
-		assert_int_equal(group_keygen(id, priv, pub), 0);
-		assert_int_equal(crypto_group_encaps(g, pub, g->public_key_size,
-		                                     share, theirs), 0);
-		assert_int_equal(group_derive(id, priv, share, resp, ours), 0);
-		same(g->name, g->desc, ours, theirs, len);
+		/* one side by the build's own, the other by the module's */
+		if (own) {
+			assert_int_equal(crypto_group_keygen(own, priv, pub),
+			                 0);
+			assert_int_equal(crypto_group_encaps(g, pub,
+			                 g->public_key_size, share, theirs), 0);
+			assert_int_equal(crypto_group_derive(own, priv, share,
+			                 resp, ours), 0);
+			same(g->name, g->desc, ours, theirs, len);
+		}
 		assert_int_equal(exchange(id), 0);
 
 		/* a hybrid of the build, over this curve */
 		hybrid = crypto_group_by_id(hybrid_of(id));
 		if (hybrid && hybrid->keygen && module_of(hybrid) < 0) {
-			assert_true(group_available(hybrid->id));
+			assert_true(crypto_group_available(hybrid));
 			assert_int_equal(exchange(hybrid->id), 0);
 		}
 
@@ -1420,11 +1425,13 @@ test_groups_built_in_and_loaded(void **state)
 		assert_ptr_equal(crypto_group_by_id(id) &&
 		                 crypto_group_by_id(id)->keygen ?
 		                 crypto_group_by_id(id) : NULL, own);
-		assert_int_equal(group_available(id), built);
+		assert_int_equal(
+			crypto_group_available(crypto_group_by_id(id)), built);
 		assert_int_equal(exchange(id), built ? 0 : -1);
 		hybrid = crypto_group_by_id(hybrid_of(id));
 		if (hybrid && hybrid->keygen && module_of(hybrid) < 0) {
-			assert_int_equal(group_available(hybrid->id), built);
+			assert_int_equal(crypto_group_available(hybrid),
+			                 built);
 			assert_int_equal(exchange(hybrid->id), built ? 0 : -1);
 		}
 		tried++;

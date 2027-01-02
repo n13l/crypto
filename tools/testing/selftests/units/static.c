@@ -486,8 +486,8 @@ hmac_parts(unsigned int id, const u8 *key, unsigned int key_len, const u8 *in,
 }
 
 /*
- * The groups: one that is named, each of the build by a constant code point,
- * and any by a code point off the wire.
+ * The groups: one that is named, each of the build by the structure of a
+ * constant code point, and any by that of a code point off the wire.
  */
 #ifdef HAVE_GROUP_X25519_BUILT_IN
 int static_x25519(u8 *ss, const u8 *priv, const u8 *peer);
@@ -504,19 +504,24 @@ static_x25519(u8 *ss, const u8 *priv, const u8 *peer)
 
 /* both sides of one exchange: @ours and @theirs are to come out the same */
 #define EXCHANGE(_id, _pub_len, _share_len) do { \
+	const struct group_algorithm *g = crypto_group_by_id(_id); \
 	u8 priv[PRIV_MAX], pub[SHARE_MAX]; \
 \
-	if (!group_available(_id) || group_keygen(_id, priv, pub)) \
+	if (!crypto_group_available(g) || crypto_group_keygen(g, priv, pub)) \
 		return -1; \
-	if (group_encaps(_id, pub, _pub_len, share, theirs)) \
+	if (crypto_group_encaps(g, pub, _pub_len, share, theirs)) \
 		return -1; \
-	return group_derive(_id, priv, share, _share_len, ours); \
+	return crypto_group_derive(g, priv, share, _share_len, ours); \
 } while (0)
 
 #define STATIC_GROUP(_name, _id, _pub_len, _share_len) \
-int static_group_##_name(u8 *share, u8 *ours, u8 *theirs); \
+	STATIC_GROUP_AS(BY_ID(group_##_name), _id, _pub_len, _share_len)
+#define STATIC_GROUP_AS(_probe, _id, _pub_len, _share_len) \
+	STATIC_GROUP_FN(_probe, _id, _pub_len, _share_len)
+#define STATIC_GROUP_FN(_probe, _id, _pub_len, _share_len) \
+int _probe(u8 *share, u8 *ours, u8 *theirs); \
 PROBE int \
-static_group_##_name(u8 *share, u8 *ours, u8 *theirs) \
+_probe(u8 *share, u8 *ours, u8 *theirs) \
 { \
 	EXCHANGE(_id, _pub_len, _share_len); \
 }
@@ -534,9 +539,9 @@ STATIC_GROUP(secp384r1, GROUP_SECP384R1, 97, 97)
 STATIC_GROUP(sm2, GROUP_CURVESM2, 65, 65)
 #endif
 /*
- * A hybrid that is built in is called by name like the rest, and calls its
- * ML-KEM so. Its curve it calls by code point: the curve's own code where
- * that is built in too, and where it would have to be loaded, what the
+ * A hybrid that is built in is called directly like the rest, and calls its
+ * ML-KEM so. Its curve it calls by its structure: that of the build where the
+ * curve is built in too, and where it would have to be loaded, what the
  * registry has - inside the library, which these probes call into.
  */
 #ifdef HAVE_GROUP_X25519MLKEM768_BUILT_IN
@@ -549,7 +554,8 @@ STATIC_GROUP(secp256r1mlkem768, GROUP_SECP256R1MLKEM768, 1249, 1153)
 STATIC_GROUP(secp384r1mlkem1024, GROUP_SECP384R1MLKEM1024, 1665, 1665)
 #endif
 
-/* the same by the structure, which the groups' registry has in every build */
+#if defined(CONFIG_CRYPTO_GROUP) || defined(CONFIG_MODULES)
+/* the same by a structure that is given */
 #define group_by_struct BY_ID(group_by_struct)
 
 int group_by_struct(const struct group_algorithm *g, u8 *share, u8 *ours,
@@ -577,6 +583,7 @@ group_by_id(unsigned int id, unsigned int pub_len, unsigned int share_len,
 {
 	EXCHANGE(id, pub_len, share_len);
 }
+#endif
 
 /* ---- and that they compute --------------------------------------------- */
 
@@ -1097,58 +1104,72 @@ test_cipher_by_id(void **state)
 static u8 share[SHARE_MAX], ours[80], theirs[80];
 
 /*
- * An exchange by the probe, and the same secret again from the entry the
- * registry has of that group: the two interfaces are one implementation.
+ * An exchange by the probe, and again between the calls and the functions of
+ * the entry itself: the two are one implementation.
  */
 static void
 exchanged(unsigned int id, unsigned int share_len)
 {
 	const struct group_algorithm *g = crypto_group_by_id(id);
+	const struct group_algorithm *own = group_dh_built_in_by_id(id);
 	static u8 priv[PRIV_MAX], pub[SHARE_MAX], again[80];
 	unsigned int len;
 
 	assert_non_null(g);
 	len = g->shared_secret_size;
 	assert_int_equal(crypto_group_response_size(g), share_len);
+	/* what a hybrid is given of its curve is what the entry says */
+	if (own) {
+		assert_int_equal(own->id, g->id);
+		assert_int_equal(own->category, g->category);
+		assert_int_equal(own->private_key_size, g->private_key_size);
+		assert_int_equal(own->public_key_size, g->public_key_size);
+		assert_int_equal(own->shared_secret_size, len);
+		assert_string_equal(own->name, g->name);
+	}
 	assert_memory_equal(ours, theirs, len);
 	/* a secret, and not what was in the buffer */
 	memset(again, 0, sizeof(again));
 	assert_memory_not_equal(ours, again, len);
 
-	/* named to the registry's, and the registry's to named */
-	assert_int_equal(group_keygen(id, priv, pub), 0);
-	assert_int_equal(crypto_group_encaps(g, pub, g->public_key_size,
-	                                     share, theirs), 0);
-	assert_int_equal(group_derive(id, priv, share, share_len, ours), 0);
+	/* the calls to the entry's own functions, and those to the calls */
+	assert_int_equal(crypto_group_keygen(g, priv, pub), 0);
+	assert_int_equal(g->encaps ?
+	                 g->encaps(g, pub, g->public_key_size, share, theirs) :
+	                 crypto_group_encaps(g, pub, g->public_key_size, share,
+	                                     theirs), 0);
+	assert_int_equal(crypto_group_derive(g, priv, share, share_len, ours),
+	                 0);
 	assert_memory_equal(ours, theirs, len);
 	assert_int_equal(g->keygen(g, priv, pub), 0);
-	assert_int_equal(group_encaps(id, pub, g->public_key_size, share,
-	                              theirs), 0);
+	assert_int_equal(crypto_group_encaps(g, pub, g->public_key_size, share,
+	                                     theirs), 0);
 	assert_int_equal(g->derive(g, priv, share, share_len, again), 0);
 	assert_memory_equal(again, theirs, len);
 
-	/* and by the structure, both sides, and no structure */
+	/* both sides in one probe, and no structure */
 	memset(ours, 0, sizeof(ours));
 	assert_int_equal(group_by_struct(g, share, ours, theirs), 0);
 	assert_memory_equal(ours, theirs, len);
 	assert_memory_not_equal(ours, again, len);
+	assert_false(crypto_group_available(NULL));
 	assert_int_equal(crypto_group_keygen(NULL, priv, pub), -1);
 	assert_int_equal(crypto_group_derive(NULL, priv, share, share_len,
 	                                     ours), -1);
 	assert_int_equal(crypto_group_encaps(NULL, pub, 32, share, ours), -1);
 
-	/* and a share of the wrong length is refused by either */
-	assert_int_equal(group_derive(id, priv, share, share_len - 1, ours),
-	                 -1);
-	assert_int_equal(group_encaps(id, pub, g->public_key_size + 1, share,
-	                              theirs), -1);
+	/* and a share of the wrong length is refused */
+	assert_int_equal(crypto_group_derive(g, priv, share, share_len - 1,
+	                                     ours), -1);
+	assert_int_equal(crypto_group_encaps(g, pub, g->public_key_size + 1,
+	                                     share, theirs), -1);
 }
 
 /* a hybrid is there with its curve, which may be one that is not loaded */
 #define CHECK_GROUP(_probe, _id, _share_len) do { \
 	memset(ours, 0, sizeof(ours)); \
 	memset(theirs, 0xff, sizeof(theirs)); \
-	if (group_available(_id)) { \
+	if (crypto_group_available(crypto_group_by_id(_id))) { \
 		assert_int_equal(_probe(share, ours, theirs), 0); \
 		exchanged(_id, _share_len); \
 		checked++; \
@@ -1184,26 +1205,26 @@ test_group_by_name(void **state)
 		is(k, "4a5d9d5ba4ce2de1728e3bf480350f25"
 		      "e07e21c947d19e3376f09b3c1e161742");
 	}
-	CHECK_GROUP(static_group_x25519, GROUP_X25519, 32);
+	CHECK_GROUP(BY_ID(group_x25519), GROUP_X25519, 32);
 #endif
 #ifdef HAVE_GROUP_SECP256R1_BUILT_IN
-	CHECK_GROUP(static_group_secp256r1, GROUP_SECP256R1, 65);
+	CHECK_GROUP(BY_ID(group_secp256r1), GROUP_SECP256R1, 65);
 #endif
 #ifdef HAVE_GROUP_SECP384R1_BUILT_IN
-	CHECK_GROUP(static_group_secp384r1, GROUP_SECP384R1, 97);
+	CHECK_GROUP(BY_ID(group_secp384r1), GROUP_SECP384R1, 97);
 #endif
 #ifdef HAVE_GROUP_SM2_BUILT_IN
-	CHECK_GROUP(static_group_sm2, GROUP_CURVESM2, 65);
+	CHECK_GROUP(BY_ID(group_sm2), GROUP_CURVESM2, 65);
 #endif
 #ifdef HAVE_GROUP_X25519MLKEM768_BUILT_IN
-	CHECK_GROUP(static_group_x25519mlkem768, GROUP_X25519MLKEM768, 1120);
+	CHECK_GROUP(BY_ID(group_x25519mlkem768), GROUP_X25519MLKEM768, 1120);
 #endif
 #ifdef HAVE_GROUP_SECP256R1MLKEM768_BUILT_IN
-	CHECK_GROUP(static_group_secp256r1mlkem768, GROUP_SECP256R1MLKEM768,
+	CHECK_GROUP(BY_ID(group_secp256r1mlkem768), GROUP_SECP256R1MLKEM768,
 	            1153);
 #endif
 #ifdef HAVE_GROUP_SECP384R1MLKEM1024_BUILT_IN
-	CHECK_GROUP(static_group_secp384r1mlkem1024,
+	CHECK_GROUP(BY_ID(group_secp384r1mlkem1024),
 	            GROUP_SECP384R1MLKEM1024, 1665);
 #endif
 	if (!checked)
@@ -1228,11 +1249,11 @@ each_group(struct group_algorithm *g)
 	 * The ones that compute and no more: the rest only has a name, or is
 	 * a hybrid of a curve that would have to be loaded first.
 	 */
-	assert_int_equal(rc, group_available(g->id) ? 0 : -1);
+	assert_int_equal(rc, crypto_group_available(g) ? 0 : -1);
 	if (!g->keygen)
-		assert_false(group_available(g->id));
+		assert_false(crypto_group_available(g));
 #ifndef CONFIG_MODULES
-	assert_int_equal(group_available(g->id), g->keygen != NULL);
+	assert_int_equal(crypto_group_available(g), g->keygen != NULL);
 #endif
 	if (!rc) {
 		exchanged(g->id, share_len);
@@ -1250,12 +1271,9 @@ test_group_by_id(void **state)
 	crypto_group_enum(each_group);
 	print_message("%u groups, %u of them computing\n", nr_groups,
 	              nr_computing);
-	assert_false(group_available(0));
-	assert_false(group_available(0xffff));
+	assert_null(crypto_group_by_id(0));
+	assert_null(crypto_group_by_id(0xffff));
 	assert_int_equal(group_by_id(0xffff, 32, 32, share, ours, theirs), -1);
-	assert_int_equal(group_keygen(0xffff, share, share), -1);
-	assert_int_equal(group_derive(0xffff, share, share, 32, ours), -1);
-	assert_int_equal(group_encaps(0xffff, share, 32, share, ours), -1);
 	if (!nr_groups)
 		skip();
 }

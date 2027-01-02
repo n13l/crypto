@@ -72,11 +72,11 @@
  *   crypto_group_keygen(), _derive(), _encaps()       a group
  *
  * They return -1 for NULL, which is what by_id answers for an algorithm that is
- * neither built in nor registered. digest_init(), group_keygen() and their like
- * take the id itself: what is built in, or else what was loaded. A cipher is
- * keyed by the same rules whichever it is, which are stricter than those of
- * its functions (modules/cipher/registry.h). ML-KEM by itself is only ever
- * built in, and has no id: as a key exchange it is part of a group.
+ * neither built in nor registered. Only digest_init() takes the id itself: what
+ * is built in, or else what was loaded. A cipher is keyed by the same rules
+ * whichever it is, which are stricter than those of its functions
+ * (modules/cipher/registry.h). ML-KEM by itself is only ever built in, and has
+ * no id: as a key exchange it is part of a group.
  *
  * A context belongs to the implementation that began it: two implementations
  * of one algorithm keep their state differently, and the second cannot go on

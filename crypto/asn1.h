@@ -60,59 +60,6 @@ __BEGIN_DECLS
  *   if (doc.err)
  *           return -EBADMSG;
  *
- * That is the whole of a schema, the document being the outermost visitor of
- * it. It reads as the one in the RFC does. A member is VISIT_ASN1_*(), and the
- * document fails without it. One that is OPTIONAL or has a DEFAULT says so,
- * VISIT_ASN1_*_OPTIONAL(), and when it is absent its block does not run. A
- * CHOICE is its alternatives one after the other, each of them _OPTIONAL, of
- * which one runs. SEQUENCE OF is VISIT_ASN1_ARRAY(). A visitor of an element is
- * also an expression, 1 when its block ran and 0 when not. The document's is
- * worth nothing: what was wrong with a document is kept in the document,
- * doc.err, 0 for nothing, and doc.at, the element it was wrong at.
- *
- * A block that would only assign what it is handed need not be written:
- * ASN1_INT(seq, key->version) and its like assign it, to a variable or a
- * member of whatever integer type, and fail the document when it does not fit.
- *
- * What it costs. Nothing is built, allocated or copied: a cursor is two
- * pointers into the caller's bytes and one to its document, and what a block
- * is handed points into those bytes too. A visitor is one byte compared with
- * a constant, a length that is one more byte in most elements, one bounds
- * test, and the block. Everything here is a static inline, so none of that is
- * a call; VISIT_ASN1_TIME() is the exception, the calendar being long enough
- * to keep in one place. The nesting of a document is the nesting of the
- * caller's source, so there is no recursion and no depth to bound.
- *
- * An element is cut out of its parent before its block runs, and the parent
- * is already past it. So an element that lies about its size can reach no
- * further than the element holding it.
- *
- * Where a block ends, what it was handed has ended too. The closing brace of
- * a SEQUENCE, of a SET, of what a tag wraps and of the document is the end of
- * it in the schema, so it is where the visitor looks: anything left unread
- * there fails the document, ASN1_E_TRAILING, and a schema is not written
- * with a check after its last member. A block that means to leave the rest,
- * the extensions of a type that has "..." in it or the members it has no use
- * for, says so with ASN1_SKIP_REST().
- *
- * What goes wrong. The tag decides whether an element is the one asked for,
- * and nothing else does: with the right tag and anything wrong after it, a
- * length that runs past the parent, a length DER would not write, contents
- * that are not a value of the type, the document has failed. A failure is
- * recorded once, the first, in the document; the cursor that met it is left
- * empty, so walks over it end; and it is asked for once, at the end, of the
- * document: doc.err. Until then the blocks may have run on a document that is
- * about to be refused, so what they collected is not to be used before. A
- * member that is absent and was not _OPTIONAL, something left where a block
- * ends, and ASN1_FAIL(), which is the caller's own objection, fail it the
- * same way.
- *
- * What is read is DER and only DER: lengths definite, in the one shortest
- * form, of at most four bytes; tag numbers up to 30. BER's other spellings of
- * the same value are refused, there being exactly one parser's worth of
- * opinion here about what a document says. What is not checked is the
- * schema's: the order of a SET OF, a DEFAULT value written out, the alphabet
- * of a string.
  */
 
 /* universal types, as the identifier octet has them */

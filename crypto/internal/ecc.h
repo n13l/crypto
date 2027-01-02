@@ -25,8 +25,8 @@
 
 /*
  * The built-in half of <crypto/ecc.h>, which says what each call here does: the
- * groups this build has, and the calls by code point over both them and the
- * registry. A loadable module has no built-in groups.
+ * groups this build has, and the calls that are given a struct group_algorithm.
+ * A loadable module has no built-in groups.
  */
 #ifndef __CRYPTO_ECC_H__
 #error "include <crypto/ecc.h>"
@@ -41,280 +41,149 @@
 #undef __CRYPTO_GROUP_BUILT_IN_READY__
 #endif
 
-#ifdef CONFIG_MODULES
-/* the responder's side through the functions of a group that was loaded */
-static inline int
-group_encaps_through(const struct group_algorithm *g, const u8 *peer,
-                     unsigned int peer_len, u8 *share, u8 *ss)
-{
-	u8 priv[GROUP_DH_PRIVATE_MAX];
-	volatile u8 *wipe = priv;
-	unsigned int i;
-	int rc;
-
-	if (g && g->encaps)
-		return g->encaps(g, peer, peer_len, share, ss);
-	if (!g || !g->keygen || !g->derive ||
-	    g->private_key_size > sizeof(priv))
-		return -1;
-	rc = g->keygen(g, priv, share);
-	if (!rc)
-		rc = g->derive(g, priv, peer, peer_len, ss);
-	for (i = 0; i < sizeof(priv); i++)
-		wipe[i] = 0;
-	return rc;
-}
-
-static inline int
-group_module_available(unsigned int id)
-{
-	const struct group_algorithm *g = crypto_group_by_id(id);
-
-	return g && g->keygen && g->derive;
-}
-
-static inline int
-group_module_keygen(unsigned int id, u8 *priv, u8 *pub)
-{
-	const struct group_algorithm *g = crypto_group_by_id(id);
-
-	return g && g->keygen ? g->keygen(g, priv, pub) : -1;
-}
-
-static inline int
-group_module_derive(unsigned int id, const u8 *priv, const u8 *peer,
-                    unsigned int peer_len, u8 *ss)
-{
-	const struct group_algorithm *g = crypto_group_by_id(id);
-
-	return g && g->derive ? g->derive(g, priv, peer, peer_len, ss) : -1;
-}
-
-static inline int
-group_module_encaps(unsigned int id, const u8 *peer, unsigned int peer_len,
-                    u8 *share, u8 *ss)
-{
-	const struct group_algorithm *g = crypto_group_by_id(id);
-
-	return group_encaps_through(g, peer, peer_len, share, ss);
-}
+/*
+ * @_call is given each group that is built in. A Diffie-Hellman group: its id,
+ * what its functions begin with, its name, and the sizes of the private key,
+ * the key_share and the secret. A hybrid: its id, what its functions begin
+ * with, and the id of its curve.
+ */
+#ifdef HAVE_GROUP_X25519_BUILT_IN
+#define __GROUP_X25519_CASES(_call) \
+	_call(GROUP_X25519, x25519, "x25519", 32, 32, 32)
 #else
-static inline int
-group_module_available(unsigned int id)
+#define __GROUP_X25519_CASES(_call)
+#endif
+#ifdef HAVE_GROUP_SECP256R1_BUILT_IN
+#define __GROUP_SECP256R1_CASES(_call) \
+	_call(GROUP_SECP256R1, secp256r1, "secp256r1", 32, 65, 32)
+#else
+#define __GROUP_SECP256R1_CASES(_call)
+#endif
+#ifdef HAVE_GROUP_SECP384R1_BUILT_IN
+#define __GROUP_SECP384R1_CASES(_call) \
+	_call(GROUP_SECP384R1, secp384r1, "secp384r1", 48, 97, 48)
+#else
+#define __GROUP_SECP384R1_CASES(_call)
+#endif
+#ifdef HAVE_GROUP_SM2_BUILT_IN
+#define __GROUP_SM2_CASES(_call) \
+	_call(GROUP_CURVESM2, sm2, "curveSM2", 32, 65, 32)
+#else
+#define __GROUP_SM2_CASES(_call)
+#endif
+#ifdef HAVE_GROUP_X25519MLKEM768_BUILT_IN
+#define __GROUP_X25519MLKEM768_CASES(_call) \
+	_call(GROUP_X25519MLKEM768, x25519mlkem768, GROUP_X25519)
+#else
+#define __GROUP_X25519MLKEM768_CASES(_call)
+#endif
+#ifdef HAVE_GROUP_SECP256R1MLKEM768_BUILT_IN
+#define __GROUP_SECP256R1MLKEM768_CASES(_call) \
+	_call(GROUP_SECP256R1MLKEM768, secp256r1mlkem768, GROUP_SECP256R1)
+#else
+#define __GROUP_SECP256R1MLKEM768_CASES(_call)
+#endif
+#ifdef HAVE_GROUP_SECP384R1MLKEM1024_BUILT_IN
+#define __GROUP_SECP384R1MLKEM1024_CASES(_call) \
+	_call(GROUP_SECP384R1MLKEM1024, secp384r1mlkem1024, GROUP_SECP384R1)
+#else
+#define __GROUP_SECP384R1MLKEM1024_CASES(_call)
+#endif
+#define __GROUP_DH_CASES(_call) \
+	__GROUP_X25519_CASES(_call) \
+	__GROUP_SECP256R1_CASES(_call) \
+	__GROUP_SECP384R1_CASES(_call) \
+	__GROUP_SM2_CASES(_call)
+#define __GROUP_HYBRID_CASES(_call) \
+	__GROUP_X25519MLKEM768_CASES(_call) \
+	__GROUP_SECP256R1MLKEM768_CASES(_call) \
+	__GROUP_SECP384R1MLKEM1024_CASES(_call)
+#define __GROUP_CASES(_call) \
+	__GROUP_DH_CASES(_call) \
+	__GROUP_HYBRID_CASES(_call)
+
+/*
+ * A Diffie-Hellman group of the build, or NULL: a constant that says which it
+ * is and of what sizes, and has no functions. It is for what is built over a
+ * curve and is bound to the one of the build, whatever registers beside it.
+ * Everyone else asks crypto_group_by_id(), which in this family is the
+ * registry in every build, for the groups that only have a name.
+ */
+static inline const struct group_algorithm *
+group_dh_built_in_by_id(unsigned int id)
 {
+#define __GROUP_CALL(_id, _fn, _name, _priv, _pub, _ss) \
+	case _id: { \
+		static const struct group_algorithm algorithm = { \
+			.id = _id, \
+			.category = GROUP_CAT_ECDHE, \
+			.private_key_size = _priv, \
+			.public_key_size = _pub, \
+			.shared_secret_size = _ss, \
+			.tls12 = 1, \
+			.tls13 = 1, \
+			.name = _name, \
+			.desc = _name, \
+			.built_in = 1, \
+		}; \
+		return &algorithm; \
+	}
+	switch (id) {
+	__GROUP_DH_CASES(__GROUP_CALL)
+	default: return NULL;
+	}
+#undef __GROUP_CALL
+}
+
+/* the curve under a hybrid: that of the build, or else what is registered */
+static inline const struct group_algorithm *
+group_curve_by_id(unsigned int id)
+{
+	const struct group_algorithm *g = group_dh_built_in_by_id(id);
+
+	return g ? g : crypto_group_by_id(id);
+}
+
+/* whether @g computes through its functions, which only a loaded one does */
+static inline int
+group_computes_through(const struct group_algorithm *g)
+{
+#ifdef CONFIG_MODULES
+	return g && g->keygen && g->derive;
+#else
 	return 0;
+#endif
 }
 
 static inline int
-group_module_keygen(unsigned int id, u8 *priv, u8 *pub)
+crypto_group_available(const struct group_algorithm *g)
 {
-	return -1;
-}
-
-static inline int
-group_module_derive(unsigned int id, const u8 *priv, const u8 *peer,
-                    unsigned int peer_len, u8 *ss)
-{
-	return -1;
-}
-
-static inline int
-group_module_encaps(unsigned int id, const u8 *peer, unsigned int peer_len,
-                    u8 *share, u8 *ss)
-{
-	return -1;
-}
-#endif
-
-/* a Diffie-Hellman group of the build: keygen and derive are its own */
-static inline int
-group_built_in_dh(unsigned int id)
-{
-	switch (id) {
-#ifdef HAVE_GROUP_X25519_BUILT_IN
-	case GROUP_X25519:
-#endif
-#ifdef HAVE_GROUP_SECP256R1_BUILT_IN
-	case GROUP_SECP256R1:
-#endif
-#ifdef HAVE_GROUP_SECP384R1_BUILT_IN
-	case GROUP_SECP384R1:
-#endif
-#ifdef HAVE_GROUP_SM2_BUILT_IN
-	case GROUP_CURVESM2:
-#endif
-	case GROUP_CAT_NONE:		/* no group: a label for the cases */
-		return id != GROUP_CAT_NONE;
-	default:
-		return 0;
-	}
-}
-
-static inline int
-group_available(unsigned int id)
-{
-	if (group_built_in_dh(id))
-		return 1;
-	switch (id) {
+	switch (__CRYPTO_BUILT_IN(g, id)) {
+#define __GROUP_CALL(_id, ...) \
+	case _id: return 1;
+	__GROUP_DH_CASES(__GROUP_CALL)
+#undef __GROUP_CALL
 	/* a hybrid computes where its curve does */
-#ifdef HAVE_GROUP_X25519MLKEM768_BUILT_IN
-	case GROUP_X25519MLKEM768:
-		return group_built_in_dh(GROUP_X25519) ||
-		       group_module_available(GROUP_X25519);
-#endif
-#ifdef HAVE_GROUP_SECP256R1MLKEM768_BUILT_IN
-	case GROUP_SECP256R1MLKEM768:
-		return group_built_in_dh(GROUP_SECP256R1) ||
-		       group_module_available(GROUP_SECP256R1);
-#endif
-#ifdef HAVE_GROUP_SECP384R1MLKEM1024_BUILT_IN
-	case GROUP_SECP384R1MLKEM1024:
-		return group_built_in_dh(GROUP_SECP384R1) ||
-		       group_module_available(GROUP_SECP384R1);
-#endif
-	default:
-		return group_module_available(id);
+#define __GROUP_CALL(_id, _fn, _curve) \
+	case _id: return group_dh_built_in_by_id(_curve) || \
+	                 group_computes_through(crypto_group_by_id(_curve));
+	__GROUP_HYBRID_CASES(__GROUP_CALL)
+#undef __GROUP_CALL
+	default: break;
 	}
-}
-
-static inline int
-group_keygen(unsigned int id, u8 *priv, u8 *pub)
-{
-	switch (id) {
-#ifdef HAVE_GROUP_X25519_BUILT_IN
-	case GROUP_X25519:
-		return x25519_keygen(priv, pub);
-#endif
-#ifdef HAVE_GROUP_SECP256R1_BUILT_IN
-	case GROUP_SECP256R1:
-		return secp256r1_keygen(priv, pub);
-#endif
-#ifdef HAVE_GROUP_SECP384R1_BUILT_IN
-	case GROUP_SECP384R1:
-		return secp384r1_keygen(priv, pub);
-#endif
-#ifdef HAVE_GROUP_SM2_BUILT_IN
-	case GROUP_CURVESM2:
-		return sm2_keygen(priv, pub);
-#endif
-#ifdef HAVE_GROUP_X25519MLKEM768_BUILT_IN
-	case GROUP_X25519MLKEM768:
-		return x25519mlkem768_keygen(priv, pub);
-#endif
-#ifdef HAVE_GROUP_SECP256R1MLKEM768_BUILT_IN
-	case GROUP_SECP256R1MLKEM768:
-		return secp256r1mlkem768_keygen(priv, pub);
-#endif
-#ifdef HAVE_GROUP_SECP384R1MLKEM1024_BUILT_IN
-	case GROUP_SECP384R1MLKEM1024:
-		return secp384r1mlkem1024_keygen(priv, pub);
-#endif
-	default:
-		return group_module_keygen(id, priv, pub);
-	}
-}
-
-static inline int
-group_derive(unsigned int id, const u8 *priv, const u8 *peer,
-             unsigned int peer_len, u8 *ss)
-{
-	switch (id) {
-#ifdef HAVE_GROUP_X25519_BUILT_IN
-	case GROUP_X25519:
-		return x25519_derive(priv, peer, peer_len, ss);
-#endif
-#ifdef HAVE_GROUP_SECP256R1_BUILT_IN
-	case GROUP_SECP256R1:
-		return secp256r1_derive(priv, peer, peer_len, ss);
-#endif
-#ifdef HAVE_GROUP_SECP384R1_BUILT_IN
-	case GROUP_SECP384R1:
-		return secp384r1_derive(priv, peer, peer_len, ss);
-#endif
-#ifdef HAVE_GROUP_SM2_BUILT_IN
-	case GROUP_CURVESM2:
-		return sm2_derive(priv, peer, peer_len, ss);
-#endif
-#ifdef HAVE_GROUP_X25519MLKEM768_BUILT_IN
-	case GROUP_X25519MLKEM768:
-		return x25519mlkem768_derive(priv, peer, peer_len, ss);
-#endif
-#ifdef HAVE_GROUP_SECP256R1MLKEM768_BUILT_IN
-	case GROUP_SECP256R1MLKEM768:
-		return secp256r1mlkem768_derive(priv, peer, peer_len, ss);
-#endif
-#ifdef HAVE_GROUP_SECP384R1MLKEM1024_BUILT_IN
-	case GROUP_SECP384R1MLKEM1024:
-		return secp384r1mlkem1024_derive(priv, peer, peer_len, ss);
-#endif
-	default:
-		return group_module_derive(id, priv, peer, peer_len, ss);
-	}
-}
-
-static inline int
-group_encaps(unsigned int id, const u8 *peer, unsigned int peer_len,
-             u8 *share, u8 *ss)
-{
-	u8 priv[GROUP_DH_PRIVATE_MAX];
-	volatile u8 *wipe = priv;
-	unsigned int i;
-	int rc;
-
-	switch (id) {
-#ifdef HAVE_GROUP_X25519MLKEM768_BUILT_IN
-	case GROUP_X25519MLKEM768:
-		return x25519mlkem768_encaps(peer, peer_len, share, ss);
-#endif
-#ifdef HAVE_GROUP_SECP256R1MLKEM768_BUILT_IN
-	case GROUP_SECP256R1MLKEM768:
-		return secp256r1mlkem768_encaps(peer, peer_len, share, ss);
-#endif
-#ifdef HAVE_GROUP_SECP384R1MLKEM1024_BUILT_IN
-	case GROUP_SECP384R1MLKEM1024:
-		return secp384r1mlkem1024_encaps(peer, peer_len, share, ss);
-#endif
-	default:
-		break;
-	}
-	if (!group_built_in_dh(id))
-		return group_module_encaps(id, peer, peer_len, share, ss);
-	rc = group_keygen(id, priv, share);
-	if (!rc)
-		rc = group_derive(id, priv, peer, peer_len, ss);
-	for (i = 0; i < sizeof(priv); i++)
-		wipe[i] = 0;
-	return rc;
-}
-
-/* whether @g is a group of the build: then the calls above have a case for it */
-static inline int
-group_built_in(const struct group_algorithm *g)
-{
-	unsigned int id = __CRYPTO_BUILT_IN(g, id);
-
-	switch (id) {
-#ifdef HAVE_GROUP_X25519MLKEM768_BUILT_IN
-	case GROUP_X25519MLKEM768:
-#endif
-#ifdef HAVE_GROUP_SECP256R1MLKEM768_BUILT_IN
-	case GROUP_SECP256R1MLKEM768:
-#endif
-#ifdef HAVE_GROUP_SECP384R1MLKEM1024_BUILT_IN
-	case GROUP_SECP384R1MLKEM1024:
-#endif
-	case GROUP_CAT_NONE:		/* no group: a label for the cases */
-		return id != GROUP_CAT_NONE;
-	default:
-		return group_built_in_dh(id);
-	}
+	return group_computes_through(g);
 }
 
 static inline int
 crypto_group_keygen(const struct group_algorithm *g, u8 *priv, u8 *pub)
 {
-	if (group_built_in(g))
-		return group_keygen(g->id, priv, pub);
+#define __GROUP_CALL(_id, _fn, ...) \
+	case _id: return _fn##_keygen(priv, pub);
+	switch (__CRYPTO_BUILT_IN(g, id)) {
+	__GROUP_CASES(__GROUP_CALL)
+	default: break;
+	}
+#undef __GROUP_CALL
 #ifdef CONFIG_MODULES
 	if (g && g->keygen)
 		return g->keygen(g, priv, pub);
@@ -326,8 +195,13 @@ static inline int
 crypto_group_derive(const struct group_algorithm *g, const u8 *priv,
                     const u8 *peer, unsigned int peer_len, u8 *ss)
 {
-	if (group_built_in(g))
-		return group_derive(g->id, priv, peer, peer_len, ss);
+#define __GROUP_CALL(_id, _fn, ...) \
+	case _id: return _fn##_derive(priv, peer, peer_len, ss);
+	switch (__CRYPTO_BUILT_IN(g, id)) {
+	__GROUP_CASES(__GROUP_CALL)
+	default: break;
+	}
+#undef __GROUP_CALL
 #ifdef CONFIG_MODULES
 	if (g && g->derive)
 		return g->derive(g, priv, peer, peer_len, ss);
@@ -339,13 +213,31 @@ static inline int
 crypto_group_encaps(const struct group_algorithm *g, const u8 *peer,
                     unsigned int peer_len, u8 *share, u8 *ss)
 {
-	if (group_built_in(g))
-		return group_encaps(g->id, peer, peer_len, share, ss);
+	u8 priv[GROUP_DH_PRIVATE_MAX];
+	volatile u8 *wipe = priv;
+	unsigned int i;
+	int rc;
+
+#define __GROUP_CALL(_id, _fn, ...) \
+	case _id: return _fn##_encaps(peer, peer_len, share, ss);
+	switch (__CRYPTO_BUILT_IN(g, id)) {
+	__GROUP_HYBRID_CASES(__GROUP_CALL)
+	default: break;
+	}
+#undef __GROUP_CALL
 #ifdef CONFIG_MODULES
-	return group_encaps_through(g, peer, peer_len, share, ss);
-#else
-	return -1;
+	if (g && g->encaps)
+		return g->encaps(g, peer, peer_len, share, ss);
 #endif
+	/* a Diffie-Hellman group, built in or loaded */
+	if (!crypto_group_available(g) || g->private_key_size > sizeof(priv))
+		return -1;
+	rc = crypto_group_keygen(g, priv, share);
+	if (!rc)
+		rc = crypto_group_derive(g, priv, peer, peer_len, ss);
+	for (i = 0; i < sizeof(priv); i++)
+		wipe[i] = 0;
+	return rc;
 }
 
 #endif
